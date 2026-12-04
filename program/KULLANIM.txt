@@ -1,4 +1,30 @@
-TEKNIVA YT DOWNLOADER — beta 0.1.8
+TEKNIVA YT DOWNLOADER — beta 0.2.0
+
+YENİ ÖZELLİKLER — beta 0.2.0 (büyük güncelleme)
+Arayüz HandBrake düzenine geçti: üstte Ön ayar listesi, ortada Özet / Video /
+Ses / Altyazı ve bölümler sekmeleri, en altta her zaman görünen Kayıt yeri çubuğu.
+ÖN AYAR: Hazır profillerden birini seçin (1080p H.264, 720p H.265, Sessiz video,
+Arşiv MKV, MP3 320 kbps, MP3 eşit ses, M4A, FLAC). Bir ayarı değiştirince ad
+"Özel ayarlar" olur. Ön ayarı kaydet ile kendi adınızla saklayın; Sil kaldırır.
+ÖZET: Biçim (MP4, MKV, MP3, M4A, OPUS, FLAC, WAV) ve kalite seçilir. Çıktı
+satırı oluşacak dosyayı ve hedef klasörü gösterir. Kesit alanlarına başlangıç ve
+bitiş yazarak (ör. 1:30 – 3:00) videonun yalnızca bir bölümünü indirin. Boşsa
+tamamı indirilir; kesit dosya adına eklenir: Başlık [1.30-3.00].mp4
+VİDEO: Orijinal yeniden kodlama yapmaz (en hızlı). H.264 her cihazda oynar.
+H.265 küçük dosya üretir. RF düştükçe kalite ve dosya boyutu artar (20-23 iyi).
+Kodlama hızı Yavaş seçilirse dosya küçülür, süre uzar. Kare hızı 30/60 sınırı.
+SES: "Sesi tamamen kapat" yalnızca görüntüyü indirir. "Ses seviyesini eşitle"
+farklı şarkıları benzer yükseklikte çalar (EBU R128).
+YALNIZCA SES: Biçimden MP3, M4A, OPUS, FLAC veya WAV seçin. M4A/OPUS YouTube'un
+özgün sesini kopyalar. WAV dışındaki ses dosyalarına kapak ve etiket eklenir.
+ALTYAZI VE BÖLÜMLER: Altyazıları videoya göm; dilleri virgülle yazın (tr,en).
+Altyazı bulunamazsa video altyazısız indirilir. Bölüm işaretleri eklenebilir.
+KAYIT YERİ (alt çubuk): Klasör seç, Klasörü aç. Klasörleme: "Doğrudan bu
+klasöre" veya "Türe göre (Video / Müzik)" — videolar Video, sesler Müzik alt
+klasörüne gider. Dosya adı: Başlık veya Sanatçı - Başlık.
+Kanal / sanatçı / oynatma listesi alt klasörleri Ayarlar / Kayıt sekmesindedir.
+Seçim menüsü: Tümünü seç, Sonuçları seç, Hatalıları seç, Seçimi temizle.
+0.1.x ayarları, kuyruk ve "zaten indirildi" kayıtları korunur.
 
 YENİ ÖZELLİKLER — beta 0.1.8
 curl_cffi varsayılan indirme bağlantısıdır ve pakete dahildir.
@@ -93,12 +119,13 @@ Yardımcı JSON/TXT kayıtları program\veri\indirmeler içinde tutulur.
 1. Tekniva YT Downloader.exe dosyasını çift tıklayarak açın.
 2. YouTube / YouTube Music kanal, video, şarkı, albüm veya çalma listesi
    linkini yapıştırın. @kanal adı da desteklenir.
-3. MP4 (video) veya MP3 (ses) seçin.
-4. Çözünürlük / ses kalitesi ve kapsamı seçin.
+3. Ön ayar seçin veya Özet sekmesinde biçim (MP4, MKV, MP3, M4A, OPUS,
+   FLAC, WAV) ve kaliteyi seçin.
+4. Gerekirse Video, Ses ve Altyazı sekmelerinden ayrıntıları değiştirin.
 5. Listeyi getir düğmesine basın.
 6. Seç sütunundaki kutuları tıklayarak istediğiniz videoları işaretleyin.
    Tümünü seç ve Seçimi temizle düğmeleri toplu seçim yapar.
-7. Ayarlar menüsünde kayıt klasörünü seçip Seçilenleri indir düğmesine basın.
+7. Alttaki Kayıt yeri çubuğunda klasörü seçip Seçilenleri indir düğmesine basın.
 
 ARAMA VE SEÇİM
 Ara alanı listedeki başlıkları anında filtreler. Türkçe karakterler

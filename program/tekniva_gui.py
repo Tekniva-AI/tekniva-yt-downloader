@@ -1,4 +1,4 @@
-"""Compact multilingual desktop interface for the isolated downloader worker."""
+"""HandBrake-style multilingual desktop interface for the isolated downloader worker."""
 import json
 import os
 import shutil
@@ -14,13 +14,40 @@ from urllib.parse import urlparse
 from dependencies import node_path, install_node, InstallCancelled
 from pathlib import Path
 import tkinter as tk
-from tkinter import ttk, filedialog, messagebox
+from tkinter import ttk, filedialog, messagebox, simpledialog
 from translations import LANGUAGES, VERSION, translate
+from profiles import (FORMATS, FORMAT_QUALITIES, VIDEO_CODECS, ENCODER_PRESETS, FPS_LIMITS, ORGANIZE_MODES,
+                      NAME_PATTERNS, PRESETS, CRF_RANGE, DEFAULTS, OUTPUT_DEFAULTS, clean_profile, is_audio,
+                      matching_preset, preset_profile, trim_range, format_time)
+
+QUALITY_KEYS = {'En yüksek': 'best', 'Orijinal': 'quality_original', 'Kayıpsız': 'quality_lossless'}
 
 
 def run_gui(test_callback=None):
     # Importing here also works when the downloader is running as __main__.
-    from kanal_indirici import APP_DIR, PROJECT, NO_WINDOW, normalize_source, search_text, VIDEO_QUALITIES, AUDIO_QUALITIES, SPEED_MODES
+    from kanal_indirici import APP_DIR, PROJECT, NO_WINDOW, normalize_source, search_text, SPEED_MODES
+
+    class Choice:
+        """Read-only combobox showing translated labels for internal values."""
+
+        def __init__(self, app, parent, variable, values, label, width, command=None):
+            self.app, self.variable, self.values, self.label = app, variable, list(values), label
+            self.command = command
+            self.box = ttk.Combobox(parent, state='readonly', width=width)
+            self.box.bind('<<ComboboxSelected>>', self.selected)
+
+        def refresh(self, values=None):
+            if values is not None:
+                self.values = list(values)
+            self.box.configure(values=[self.label(value) for value in self.values])
+            if self.variable.get() not in self.values:
+                self.variable.set(self.values[0])
+            self.box.current(self.values.index(self.variable.get()))
+
+        def selected(self, event=None):
+            self.variable.set(self.values[self.box.current()])
+            if self.command:
+                self.command()
 
     class App:
         def __init__(self, root):
@@ -49,11 +76,12 @@ def run_gui(test_callback=None):
             self.current_id = None
             self.sort_column = None
             self.sort_reverse = False
+            self.updating_profile = False
             self.config_file = APP_DIR / 'ayarlar.json'
             self.queue_file = APP_DIR / 'kuyruk.json'
-            self.persistence_enabled = test_callback is None
+            self.persistence_enabled = test_callback is None and '--screenshots' not in sys.argv
             try:
-                self.settings = json.loads(self.config_file.read_text(encoding='utf-8'))
+                self.settings = json.loads(self.config_file.read_text(encoding='utf-8')) if self.persistence_enabled else {}
             except (OSError, ValueError):
                 self.settings = {}
             self.language = self.settings.get('language', 'tr')
@@ -63,35 +91,53 @@ def run_gui(test_callback=None):
             self.text_widgets = []
             self.root.title('Tekniva YT Downloader')
             # Logical dimensions: Windows scales this automatically for high DPI screens.
-            self.root.geometry('1000x640')
-            self.root.minsize(920, 600)
-            icon = Path(getattr(sys, '_MEIPASS', APP_DIR)) / 'app.ico'
-            if icon.exists():
-                root.iconbitmap(str(icon))
+            width = min(1120, max(900, root.winfo_screenwidth() - 60))
+            height = min(800, max(640, root.winfo_screenheight() - 90))
+            self.root.geometry(f'{width}x{height}')
+            self.root.minsize(min(940, width), min(660, height))
+            self.set_icon(root)
             self.style = ttk.Style(root)
             self.style.theme_use('clam')
+            profile = clean_profile(self.settings)
+            self.user_presets = {str(name)[:40]: clean_profile(values) for name, values in
+                                 (self.settings.get('user_presets') or {}).items() if isinstance(values, dict)}
             self.url = tk.StringVar(value=self.settings.get('url', ''))
             self.output = tk.StringVar(value=self.settings.get('output', str(PROJECT / 'Indirmeler')))
             self.channel_subfolders = tk.BooleanVar(value=self.settings.get('channel_subfolders', False))
             self.artist_subfolders = tk.BooleanVar(value=self.settings.get('artist_subfolders', False))
             self.playlist_subfolders = tk.BooleanVar(value=self.settings.get('playlist_subfolders', False))
-            self.fmt = tk.StringVar(value=self.settings.get('format', 'MP4'))
-            self.quality = tk.StringVar(value=self.settings.get('quality', VIDEO_QUALITIES[0]))
+            self.fmt = tk.StringVar(value=profile['format'])
+            self.quality = tk.StringVar(value=profile['quality'])
+            self.video_codec = tk.StringVar(value=profile['video_codec'])
+            self.crf = tk.IntVar(value=profile['crf'])
+            self.encoder_preset = tk.StringVar(value=profile['encoder_preset'])
+            self.fps_limit = tk.StringVar(value=profile['fps'])
+            self.mute = tk.BooleanVar(value=profile['mute'])
+            self.normalize = tk.BooleanVar(value=profile['normalize'])
+            self.subtitles = tk.BooleanVar(value=profile['subtitles'])
+            self.sub_langs = tk.StringVar(value=profile['sub_langs'])
+            self.auto_subs = tk.BooleanVar(value=profile['auto_subs'])
+            self.chapters = tk.BooleanVar(value=profile['chapters'])
+            self.trim_start = tk.StringVar()
+            self.trim_end = tk.StringVar()
+            self.organize = tk.StringVar(value=self.settings.get('organize') if self.settings.get('organize') in ORGANIZE_MODES else OUTPUT_DEFAULTS['organize'])
+            self.name_pattern = tk.StringVar(value=self.settings.get('name_pattern') if self.settings.get('name_pattern') in NAME_PATTERNS else OUTPUT_DEFAULTS['name_pattern'])
+            self.preset_id = tk.StringVar(value='custom')
             self.scope = tk.StringVar(value=self.settings.get('scope', 'Videolar + Shorts + yayın kayıtları'))
             self.speed_mode = tk.StringVar(value=self.settings.get('speed', SPEED_MODES[0]))
-            self.quality_display = tk.StringVar()
-            self.scope_display = tk.StringVar()
-            self.speed_display = tk.StringVar()
             self.engine = tk.StringVar(value=self.settings.get('engine', 'curl_cffi') if self.settings.get('engine') in ('curl_cffi', 'aria2') else 'curl_cffi')
             self.clipboard_watch = tk.BooleanVar(value=self.settings.get('clipboard_watch', False))
             self.last_clipboard = None
             self.filter_mode = tk.StringVar(value='all')
             self.search = tk.StringVar()
             self.selection_text = tk.StringVar()
+            self.summary = tk.StringVar()
+            self.crf_text = tk.StringVar()
             self.status = tk.StringVar(value=self.t('ready'))
             self.detail = tk.StringVar(value=self.t('instructions'))
             self.count = tk.StringVar(value=self.t('empty'))
 
+            # Header and source: what to download.
             header = ttk.Frame(root, padding=(16, 8), style='Header.TFrame')
             header.pack(fill='x')
             ttk.Label(header, text='TEKNIVA', font=('Segoe UI', 17, 'bold'), style='Brand.TLabel').pack(side='left')
@@ -112,91 +158,99 @@ def run_gui(test_callback=None):
             self.add_btn = self.button(row, 'add', lambda: self.start('append'), style='Accent.TButton')
             self.add_btn.pack(side='left')
 
+            # Preset toolbar: HandBrake's preset list with start/stop on the right.
             toolbar = ttk.Frame(root, padding=(16, 6), style='Panel.TFrame')
             toolbar.pack(fill='x')
-            self.label(toolbar, 'format').pack(side='left', padx=(0, 6))
-            self.format_box = ttk.Combobox(toolbar, textvariable=self.fmt, values=['MP4', 'MP3'], state='readonly', width=6)
-            self.format_box.pack(side='left')
-            self.label(toolbar, 'quality').pack(side='left', padx=(14, 6))
-            self.quality_box = ttk.Combobox(toolbar, textvariable=self.quality_display, state='readonly', width=14)
-            self.quality_box.pack(side='left')
-            self.format_box.bind('<<ComboboxSelected>>', self.format_changed)
-            self.quality_box.bind('<<ComboboxSelected>>', lambda e: self.quality.set(self.quality_values[self.quality_box.current()]))
-            self.start_btn = self.button(toolbar, 'download', lambda: self.start('download'), style='Primary.TButton')
-            self.start_btn.pack(side='left', padx=(16, 6))
+            self.label(toolbar, 'preset').pack(side='left', padx=(0, 6))
+            self.preset_choice = Choice(self, toolbar, self.preset_id, self.preset_values(), self.preset_label, 44, self.preset_selected)
+            self.preset_choice.box.pack(side='left')
+            self.preset_save_btn = self.button(toolbar, 'preset_save', self.save_preset, style='Toolbar.TButton')
+            self.preset_save_btn.pack(side='left', padx=(6, 4))
+            self.preset_delete_btn = self.button(toolbar, 'preset_delete', self.delete_preset, style='Toolbar.TButton')
+            self.preset_delete_btn.pack(side='left')
+            self.button(toolbar, 'log', self.open_log).pack(side='right', padx=(6, 0))
             self.stop_btn = self.button(toolbar, 'stop', self.stop, state='disabled')
-            self.stop_btn.pack(side='left')
-            self.button(toolbar, 'open', self.open_folder).pack(side='right')
-            self.button(toolbar, 'log', self.open_log).pack(side='right', padx=(4, 6))
+            self.stop_btn.pack(side='right')
+            self.start_btn = self.button(toolbar, 'download', lambda: self.start('download'), style='Primary.TButton')
+            self.start_btn.pack(side='right', padx=(16, 6))
 
-            body = ttk.Frame(root, padding=(16, 8))
-            body.pack(fill='both', expand=True)
-            library = ttk.Frame(body, padding=10, style='Panel.TFrame')
-            library.pack(fill='both', expand=True)
-            library.columnconfigure(0, weight=1)
-            library.rowconfigure(3, weight=1)
-            caption = ttk.Frame(library, style='Panel.TFrame')
-            caption.grid(row=0, column=0, sticky='ew')
-            self.label(caption, 'queue', font=('Segoe UI', 12, 'bold')).pack(side='left')
-            ttk.Label(caption, textvariable=self.selection_text, style='Muted.TLabel').pack(side='right')
-            searchrow = ttk.Frame(library, style='Panel.TFrame')
-            searchrow.grid(row=1, column=0, sticky='ew', pady=(10, 8))
-            self.filter_buttons = []
-            for value in ('all', 'waiting', 'completed', 'failed'):
-                widget = ttk.Radiobutton(searchrow, text=self.t('queue_' + value), value=value, variable=self.filter_mode,
-                                         style='Filter.TRadiobutton', command=self.apply_search)
-                self.text_widgets.append((widget, 'queue_' + value))
-                widget.pack(side='left', padx=(0, 4))
-                self.filter_buttons.append(widget)
-            self.button(searchrow, 'clear', lambda: self.search.set(''), style='Toolbar.TButton').pack(side='right')
-            self.search_entry = ttk.Entry(searchrow, textvariable=self.search, width=19)
-            self.search_entry.pack(side='right', padx=(6, 6), fill='x', expand=True)
-            self.label(searchrow, 'search').pack(side='right', padx=(16, 0))
-            selection = ttk.Frame(library, style='Panel.TFrame')
-            selection.grid(row=2, column=0, sticky='ew', pady=(0, 8))
-            self.all_btn = self.button(selection, 'select_all_short', lambda: self.select_all(True), style='Toolbar.TButton')
-            self.all_btn.pack(side='left')
-            self.results_btn = self.button(selection, 'select_results_short', self.select_visible, style='Toolbar.TButton')
-            self.results_btn.pack(side='left', padx=4)
-            self.clear_btn = self.button(selection, 'clear_selection_short', lambda: self.select_all(False), style='Toolbar.TButton')
-            self.clear_btn.pack(side='left')
-            self.failed_btn = self.button(selection, 'failed_selection_short', self.select_failed, style='Toolbar.TButton')
-            self.failed_btn.pack(side='left', padx=(4, 0))
-            self.remove_btn = self.button(selection, 'remove_short', self.remove_selected, style='Toolbar.TButton')
-            self.remove_btn.pack(side='left', padx=4)
-            tableframe = ttk.Frame(library, style='Panel.TFrame')
-            tableframe.grid(row=3, column=0, sticky='nsew')
-            tableframe.columnconfigure(0, weight=1)
-            tableframe.rowconfigure(0, weight=1)
-            self.table = ttk.Treeview(tableframe, columns=('selected', 'title', 'source', 'duration', 'state'), show='tree headings', selectmode='extended')
-            self.table.column('#0', width=66, minwidth=66, stretch=False)
-            for col, width in [('selected', 42), ('title', 340), ('source', 130), ('duration', 60), ('state', 210)]:
-                self.table.column(col, width=width, minwidth=40 if col != 'title' else 180, stretch=col == 'title')
-            self.table.grid(row=0, column=0, sticky='nsew')
-            self.table_scroll = ttk.Scrollbar(tableframe, command=self.table.yview)
-            self.table_scroll.grid(row=0, column=1, sticky='ns')
-            self.table.configure(yscrollcommand=self.table_scrolled)
-            self.table.bind('<Button-1>', self.table_click)
-            self.table.bind('<Double-1>', self.table_double_click)
-            self.table.bind('<space>', self.toggle_highlighted)
-            self.table.bind('<Button-3>', self.show_context_menu)
-            self.table.bind('<Return>', lambda event: self.open_item())
-            self.root.bind('<Control-v>', self.paste_shortcut)
-            self.root.bind('<Control-V>', self.paste_shortcut)
-            self.empty_label = ttk.Label(tableframe, text=self.t('empty_queue'), style='Muted.TLabel', justify='center')
-            progress = ttk.Frame(library, style='Panel.TFrame')
-            progress.grid(row=4, column=0, sticky='ew', pady=(6, 0))
-            progress.columnconfigure(0, weight=1)
-            ttk.Label(progress, textvariable=self.status, style='Panel.TLabel', wraplength=830).grid(row=0, column=0, sticky='w')
-            ttk.Label(progress, textvariable=self.detail, style='Muted.TLabel', wraplength=830).grid(row=1, column=0, sticky='w', pady=(3, 5))
-            self.current_bar = ttk.Progressbar(progress, maximum=100, style='Slim.Horizontal.TProgressbar')
-            self.current_bar.grid(row=2, column=0, sticky='ew')
-            ttk.Label(progress, textvariable=self.count, style='Muted.TLabel', wraplength=830).grid(row=3, column=0, sticky='w', pady=(5, 4))
-            self.overall_bar = ttk.Progressbar(progress, maximum=100, style='Slim.Horizontal.TProgressbar')
-            self.overall_bar.grid(row=4, column=0, sticky='ew')
+            # Output options in tabs: Summary, Video, Audio, Subtitles and chapters.
+            options = ttk.Frame(root, padding=(16, 8, 16, 0))
+            options.pack(fill='x')
+            self.notebook = ttk.Notebook(options)
+            self.notebook.pack(fill='x')
+            self.tab_keys = ['tab_summary', 'tab_video', 'tab_audio', 'tab_subtitles']
+            tabs = []
+            for key in self.tab_keys:
+                frame = ttk.Frame(self.notebook, padding=(14, 10), style='Panel.TFrame')
+                self.notebook.add(frame, text=self.t(key))
+                tabs.append(frame)
+            summary_tab, video_tab, audio_tab, subtitle_tab = tabs
+
+            self.label(summary_tab, 'format').grid(row=0, column=0, sticky='w', padx=(0, 6))
+            self.format_choice = Choice(self, summary_tab, self.fmt, FORMATS, lambda value: value, 7, self.format_changed)
+            self.format_box = self.format_choice.box
+            self.format_box.grid(row=0, column=1, sticky='w')
+            self.label(summary_tab, 'quality').grid(row=0, column=2, sticky='w', padx=(16, 6))
+            self.quality_choice = Choice(self, summary_tab, self.quality, FORMAT_QUALITIES[self.fmt.get()], self.quality_label, 18, self.profile_changed)
+            self.quality_box = self.quality_choice.box
+            self.quality_box.grid(row=0, column=3, sticky='w')
+            self.label(summary_tab, 'range', font=('Segoe UI', 9, 'bold')).grid(row=0, column=4, sticky='e', padx=(28, 8))
+            self.label(summary_tab, 'range_start', style='Muted.TLabel').grid(row=0, column=5, sticky='e', padx=(0, 4))
+            self.trim_start_entry = ttk.Entry(summary_tab, textvariable=self.trim_start, width=9)
+            self.trim_start_entry.grid(row=0, column=6, sticky='w')
+            self.label(summary_tab, 'range_end', style='Muted.TLabel').grid(row=0, column=7, sticky='e', padx=(10, 4))
+            self.trim_end_entry = ttk.Entry(summary_tab, textvariable=self.trim_end, width=9)
+            self.trim_end_entry.grid(row=0, column=8, sticky='w')
+            summary_tab.columnconfigure(9, weight=1)
+            output_row = ttk.Frame(summary_tab, style='Panel.TFrame')
+            output_row.grid(row=1, column=0, columnspan=10, sticky='ew', pady=(10, 0))
+            self.label(output_row, 'output', font=('Segoe UI', 9, 'bold')).pack(side='left', anchor='n', padx=(0, 8))
+            self.summary_label = ttk.Label(output_row, textvariable=self.summary, style='Accent.TLabel', wraplength=900, justify='left')
+            self.summary_label.pack(side='left', fill='x', expand=True, anchor='w')
+            self.label(summary_tab, 'range_hint', style='Muted.TLabel').grid(row=2, column=0, columnspan=10, sticky='w', pady=(6, 0))
+
+            self.label(video_tab, 'video_codec').grid(row=0, column=0, sticky='w', padx=(0, 6))
+            self.codec_choice = Choice(self, video_tab, self.video_codec, VIDEO_CODECS, lambda value: self.t('codec_' + value), 28, self.profile_changed)
+            self.codec_choice.box.grid(row=0, column=1, sticky='w')
+            self.label(video_tab, 'encoder_speed').grid(row=0, column=2, sticky='w', padx=(18, 6))
+            self.encoder_choice = Choice(self, video_tab, self.encoder_preset, ENCODER_PRESETS, lambda value: self.t('speed_' + value), 16, self.profile_changed)
+            self.encoder_choice.box.grid(row=0, column=3, sticky='w')
+            self.label(video_tab, 'fps_limit').grid(row=0, column=4, sticky='w', padx=(18, 6))
+            self.fps_choice = Choice(self, video_tab, self.fps_limit, FPS_LIMITS, lambda value: self.t('fps_' + value), 16, self.profile_changed)
+            self.fps_choice.box.grid(row=0, column=5, sticky='w')
+            self.label(video_tab, 'rf_quality').grid(row=1, column=0, sticky='w', padx=(0, 6), pady=(10, 0))
+            rf_row = ttk.Frame(video_tab, style='Panel.TFrame')
+            rf_row.grid(row=1, column=1, columnspan=5, sticky='w', pady=(10, 0))
+            self.crf_scale = ttk.Scale(rf_row, from_=CRF_RANGE[0], to=CRF_RANGE[1], orient='horizontal', length=230,
+                                       command=self.crf_moved)
+            self.crf_scale.set(self.crf.get())
+            self.crf_scale.pack(side='left')
+            ttk.Label(rf_row, textvariable=self.crf_text, style='Panel.TLabel', width=6).pack(side='left', padx=(8, 12))
+            self.label(rf_row, 'rf_hint', style='Muted.TLabel').pack(side='left')
+            self.label(video_tab, 'video_hint', style='Muted.TLabel', wraplength=950).grid(row=2, column=0, columnspan=6, sticky='w', pady=(8, 0))
+
+            self.mute_check = self.check(audio_tab, 'mute', self.mute)
+            self.mute_check.grid(row=0, column=0, sticky='w')
+            self.normalize_check = self.check(audio_tab, 'normalize', self.normalize)
+            self.normalize_check.grid(row=0, column=1, sticky='w', padx=(24, 0))
+            self.label(audio_tab, 'audio_hint', style='Muted.TLabel', wraplength=950).grid(row=1, column=0, columnspan=3, sticky='w', pady=(8, 0))
+
+            self.subtitle_check = self.check(subtitle_tab, 'subtitles', self.subtitles)
+            self.subtitle_check.grid(row=0, column=0, sticky='w')
+            self.label(subtitle_tab, 'sub_langs').grid(row=0, column=1, sticky='w', padx=(20, 6))
+            self.sub_langs_entry = ttk.Entry(subtitle_tab, textvariable=self.sub_langs, width=14)
+            self.sub_langs_entry.grid(row=0, column=2, sticky='w')
+            self.auto_subs_check = self.check(subtitle_tab, 'auto_subs', self.auto_subs)
+            self.auto_subs_check.grid(row=0, column=3, sticky='w', padx=(20, 0))
+            self.chapters_check = self.check(subtitle_tab, 'chapters', self.chapters)
+            self.chapters_check.grid(row=1, column=0, columnspan=4, sticky='w')
+            self.label(subtitle_tab, 'subtitle_hint', style='Muted.TLabel', wraplength=950).grid(row=2, column=0, columnspan=4, sticky='w', pady=(4, 0))
+            self.video_widgets = [self.codec_choice.box, self.fps_choice.box, self.subtitle_check, self.chapters_check, self.mute_check]
+
+            # Footer, then HandBrake's always-visible destination bar above it.
             footer = ttk.Frame(root, padding=(16, 4))
-            # Reserve the footer before the expanding body, including small windows.
-            footer.pack(side='bottom', fill='x', before=body)
+            footer.pack(side='bottom', fill='x')
             self.version_label = ttk.Label(footer, text='Tekniva YT Downloader  ·  ' + VERSION, font=('Segoe UI', 8), style='Footer.TLabel')
             self.version_label.pack(side='left')
             self.instagram_icon = tk.Canvas(footer, width=24, height=24, highlightthickness=0, cursor='hand2', takefocus=True)
@@ -213,7 +267,87 @@ def run_gui(test_callback=None):
             self.instagram_icon.bind('<space>', self.open_instagram)
             self.instagram_icon.bind('<FocusIn>', lambda event: self.instagram_icon.configure(highlightthickness=1, highlightbackground='#E1306C'))
             self.instagram_icon.bind('<FocusOut>', lambda event: self.instagram_icon.configure(highlightthickness=0))
+
+            savebar = ttk.Frame(root, padding=(16, 8), style='Save.TFrame')
+            savebar.pack(side='bottom', fill='x')
+            self.label(savebar, 'save_to', style='SaveTitle.TLabel').pack(side='left', padx=(0, 8))
+            self.output_entry = ttk.Entry(savebar, textvariable=self.output)
+            self.output_entry.pack(side='left', fill='x', expand=True)
+            self.choose_btn = self.button(savebar, 'choose', self.choose_folder)
+            self.choose_btn.pack(side='left', padx=(6, 4))
+            self.open_btn = self.button(savebar, 'open', self.open_folder)
+            self.open_btn.pack(side='left')
+            self.label(savebar, 'organize', style='Save.TLabel').pack(side='left', padx=(16, 6))
+            self.organize_choice = Choice(self, savebar, self.organize, ORGANIZE_MODES, lambda value: self.t('organize_' + value), 25, self.output_changed)
+            self.organize_choice.box.pack(side='left')
+            self.label(savebar, 'file_name', style='Save.TLabel').pack(side='left', padx=(12, 6))
+            self.name_choice = Choice(self, savebar, self.name_pattern, NAME_PATTERNS, lambda value: self.t('name_' + value), 14, self.output_changed)
+            self.name_choice.box.pack(side='left')
+
+            # Queue: the full-width media library.
+            body = ttk.Frame(root, padding=(16, 8))
+            body.pack(fill='both', expand=True)
+            library = ttk.Frame(body, padding=10, style='Panel.TFrame')
+            library.pack(fill='both', expand=True)
+            library.columnconfigure(0, weight=1)
+            library.rowconfigure(2, weight=1)
+            caption = ttk.Frame(library, style='Panel.TFrame')
+            caption.grid(row=0, column=0, sticky='ew')
+            self.label(caption, 'queue', font=('Segoe UI', 12, 'bold')).pack(side='left')
+            ttk.Label(caption, textvariable=self.selection_text, style='Muted.TLabel').pack(side='right')
+            searchrow = ttk.Frame(library, style='Panel.TFrame')
+            searchrow.grid(row=1, column=0, sticky='ew', pady=(8, 8))
+            self.filter_buttons = []
+            for value in ('all', 'waiting', 'completed', 'failed'):
+                widget = ttk.Radiobutton(searchrow, text=self.t('queue_' + value), value=value, variable=self.filter_mode,
+                                         style='Filter.TRadiobutton', command=self.apply_search)
+                self.text_widgets.append((widget, 'queue_' + value))
+                widget.pack(side='left', padx=(0, 4))
+                self.filter_buttons.append(widget)
+            self.selection_menu = tk.Menu(root, tearoff=False)
+            self.selection_btn = ttk.Menubutton(searchrow, menu=self.selection_menu, style='TMenubutton')
+            self.selection_btn.pack(side='left', padx=(14, 4))
+            self.remove_btn = self.button(searchrow, 'remove_short', self.remove_selected, style='Toolbar.TButton')
+            self.remove_btn.pack(side='left')
+            self.button(searchrow, 'clear', lambda: self.search.set(''), style='Toolbar.TButton').pack(side='right')
+            self.search_entry = ttk.Entry(searchrow, textvariable=self.search, width=19)
+            self.search_entry.pack(side='right', padx=(6, 6), fill='x', expand=True)
+            self.label(searchrow, 'search').pack(side='right', padx=(16, 0))
+            tableframe = ttk.Frame(library, style='Panel.TFrame')
+            tableframe.grid(row=2, column=0, sticky='nsew')
+            tableframe.columnconfigure(0, weight=1)
+            tableframe.rowconfigure(0, weight=1)
+            self.table = ttk.Treeview(tableframe, columns=('selected', 'title', 'source', 'duration', 'state'), show='tree headings', selectmode='extended', height=4)
+            self.table.column('#0', width=66, minwidth=66, stretch=False)
+            for col, width in [('selected', 42), ('title', 360), ('source', 140), ('duration', 60), ('state', 210)]:
+                self.table.column(col, width=width, minwidth=40 if col != 'title' else 180, stretch=col == 'title')
+            self.table.grid(row=0, column=0, sticky='nsew')
+            self.table_scroll = ttk.Scrollbar(tableframe, command=self.table.yview)
+            self.table_scroll.grid(row=0, column=1, sticky='ns')
+            self.table.configure(yscrollcommand=self.table_scrolled)
+            self.table.bind('<Button-1>', self.table_click)
+            self.table.bind('<Double-1>', self.table_double_click)
+            self.table.bind('<space>', self.toggle_highlighted)
+            self.table.bind('<Button-3>', self.show_context_menu)
+            self.table.bind('<Return>', lambda event: self.open_item())
+            self.root.bind('<Control-v>', self.paste_shortcut)
+            self.root.bind('<Control-V>', self.paste_shortcut)
+            self.empty_label = ttk.Label(tableframe, text=self.t('empty_queue'), style='Muted.TLabel', justify='center')
+            progress = ttk.Frame(library, style='Panel.TFrame')
+            progress.grid(row=3, column=0, sticky='ew', pady=(6, 0))
+            progress.columnconfigure(0, weight=1)
+            progress.columnconfigure(1, weight=1)
+            ttk.Label(progress, textvariable=self.status, style='Panel.TLabel', wraplength=520).grid(row=0, column=0, sticky='w')
+            ttk.Label(progress, textvariable=self.count, style='Muted.TLabel', wraplength=520).grid(row=0, column=1, sticky='e')
+            ttk.Label(progress, textvariable=self.detail, style='Muted.TLabel', wraplength=1000).grid(row=1, column=0, columnspan=2, sticky='w', pady=(2, 4))
+            self.current_bar = ttk.Progressbar(progress, maximum=100, style='Slim.Horizontal.TProgressbar')
+            self.current_bar.grid(row=2, column=0, sticky='ew', padx=(0, 6))
+            self.overall_bar = ttk.Progressbar(progress, maximum=100, style='Slim.Horizontal.TProgressbar')
+            self.overall_bar.grid(row=2, column=1, sticky='ew', padx=(6, 0))
+
             self.search.trace_add('write', self.apply_search)
+            for variable in (self.trim_start, self.trim_end, self.sub_langs, self.output):
+                variable.trace_add('write', lambda *args: self.profile_changed())
             self.refresh_language()
             self.apply_theme()
             self.update_selection()
@@ -222,7 +356,7 @@ def run_gui(test_callback=None):
                 self.restore_queue()
             root.protocol('WM_DELETE_WINDOW', self.close)
             root.after(200, self.poll)
-            if not test_callback:
+            if not test_callback and self.persistence_enabled:
                 for _ in range(2):
                     threading.Thread(target=self.thumbnail_worker, daemon=True, name='Cover-preview').start()
             self.url_entry.focus_set()
@@ -234,9 +368,21 @@ def run_gui(test_callback=None):
                     root.destroy()
             elif '--gui-smoke' in sys.argv:
                 root.after(800, root.destroy)
+            elif '--screenshots' in sys.argv:
+                from screenshots import capture_all
+                root.after(600, lambda: capture_all(self, Path(sys.argv[sys.argv.index('--screenshots') + 1])))
 
         def t(self, key, **values):
             return translate(self.language, key, **values)
+
+        def set_icon(self, window):
+            icon = Path(getattr(sys, '_MEIPASS', APP_DIR)) / 'app.ico'
+            if icon.exists():
+                try:
+                    window.iconbitmap(str(icon))
+                except tk.TclError:
+                    # Non-Windows Tk builds cannot read .ico files.
+                    pass
 
         def open_instagram(self, event=None):
             webbrowser.open('https://www.instagram.com/tekniva.com.tr/')
@@ -253,12 +399,179 @@ def run_gui(test_callback=None):
             self.text_widgets.append((widget, key))
             return widget
 
+        def check(self, parent, key, variable):
+            widget = ttk.Checkbutton(parent, text=self.t(key), variable=variable, command=self.profile_changed)
+            self.text_widgets.append((widget, key))
+            return widget
+
+        # ---- Output profile and presets -------------------------------------------------
+
+        def quality_label(self, value):
+            return self.t(QUALITY_KEYS[value]) if value in QUALITY_KEYS else value
+
+        def preset_values(self):
+            return list(PRESETS) + ['user:' + name for name in sorted(self.user_presets, key=str.casefold)] + ['custom']
+
+        def preset_label(self, value):
+            if value == 'custom':
+                return self.t('preset_custom')
+            if value.startswith('user:'):
+                return '★ ' + value[5:]
+            return self.t(value)
+
+        def current_profile(self):
+            return clean_profile({'format': self.fmt.get(), 'quality': self.quality.get(), 'video_codec': self.video_codec.get(),
+                                  'crf': self.crf.get(), 'encoder_preset': self.encoder_preset.get(), 'fps': self.fps_limit.get(),
+                                  'mute': self.mute.get(), 'normalize': self.normalize.get(), 'subtitles': self.subtitles.get(),
+                                  'sub_langs': self.sub_langs.get(), 'auto_subs': self.auto_subs.get(), 'chapters': self.chapters.get()})
+
+        def apply_profile(self, profile):
+            profile = clean_profile(profile)
+            self.updating_profile = True
+            try:
+                for variable, key in ((self.fmt, 'format'), (self.quality, 'quality'), (self.video_codec, 'video_codec'),
+                                      (self.crf, 'crf'), (self.encoder_preset, 'encoder_preset'), (self.fps_limit, 'fps'),
+                                      (self.mute, 'mute'), (self.normalize, 'normalize'), (self.subtitles, 'subtitles'),
+                                      (self.sub_langs, 'sub_langs'), (self.auto_subs, 'auto_subs'), (self.chapters, 'chapters')):
+                    variable.set(profile[key])
+                self.crf_scale.set(profile['crf'])
+            finally:
+                self.updating_profile = False
+            self.profile_changed()
+
+        def preset_selected(self):
+            name = self.preset_id.get()
+            if name != 'custom':
+                self.apply_profile(preset_profile(name, self.user_presets))
+
+        def save_preset(self):
+            name = simpledialog.askstring(self.t('preset_save'), self.t('preset_name_prompt'), parent=self.root)
+            name = (name or '').strip()[:40]
+            if not name:
+                return
+            self.user_presets[name] = self.current_profile()
+            self.preset_choice.refresh(self.preset_values())
+            self.profile_changed()
+            self.save_settings()
+
+        def delete_preset(self):
+            name = self.preset_id.get()
+            if not name.startswith('user:'):
+                return
+            if not messagebox.askyesno(self.t('preset'), self.t('preset_delete_question', name=name[5:]), parent=self.root):
+                return
+            self.user_presets.pop(name[5:], None)
+            self.preset_id.set('custom')
+            self.preset_choice.refresh(self.preset_values())
+            self.profile_changed()
+            self.save_settings()
+
+        def crf_moved(self, value):
+            value = int(round(float(value)))
+            if value != self.crf.get():
+                self.crf.set(value)
+                self.profile_changed()
+            self.crf_text.set(f'RF {value}')
+
+        def format_changed(self, event=None):
+            self.quality_choice.refresh(FORMAT_QUALITIES[self.fmt.get()])
+            self.profile_changed()
+
+        def output_changed(self):
+            self.actual_folder = None
+            self.profile_changed()
+
+        def profile_changed(self, *args):
+            if self.updating_profile or not hasattr(self, 'name_choice'):
+                return
+            if self.fmt.get() not in FORMATS:
+                self.fmt.set('MP4')
+            self.format_choice.refresh()
+            self.quality_choice.refresh(FORMAT_QUALITIES[self.fmt.get()])
+            for choice in (self.codec_choice, self.encoder_choice, self.fps_choice, self.organize_choice, self.name_choice):
+                choice.refresh()
+            self.crf_text.set(f'RF {self.crf.get()}')
+            match = matching_preset(self.current_profile(), self.user_presets)
+            self.preset_id.set(match or 'custom')
+            self.preset_choice.refresh(self.preset_values())
+            self.apply_control_states()
+            self.summary.set(self.summary_text())
+
+        def apply_control_states(self):
+            busy = bool(self.process or self.installing)
+            audio = is_audio(self.fmt.get())
+            recode = self.video_codec.get() != 'copy'
+            def enable(widget, active, combobox=False):
+                widget.configure(state=('readonly' if combobox else 'normal') if active and not busy else 'disabled')
+            for choice in (self.preset_choice, self.format_choice, self.quality_choice, self.organize_choice, self.name_choice):
+                enable(choice.box, True, True)
+            enable(self.codec_choice.box, not audio, True)
+            enable(self.fps_choice.box, not audio, True)
+            enable(self.encoder_choice.box, not audio and recode, True)
+            self.crf_scale.state(['!disabled'] if not audio and recode and not busy else ['disabled'])
+            enable(self.mute_check, not audio)
+            enable(self.normalize_check, audio or not self.mute.get())
+            enable(self.subtitle_check, not audio)
+            enable(self.chapters_check, not audio)
+            enable(self.sub_langs_entry, not audio and self.subtitles.get())
+            enable(self.auto_subs_check, not audio and self.subtitles.get())
+            for widget in (self.trim_start_entry, self.trim_end_entry, self.output_entry, self.choose_btn, self.preset_save_btn):
+                enable(widget, True)
+            enable(self.preset_delete_btn, self.preset_id.get().startswith('user:'))
+
+        def destination_preview(self):
+            folder = Path(self.output.get().strip() or '.')
+            if self.organize.get() == 'type':
+                folder = folder / self.t('folder_audio' if is_audio(self.fmt.get()) else 'folder_video')
+            return str(folder)
+
+        def summary_text(self):
+            profile = self.current_profile()
+            parts = [profile['format'], self.quality_label(profile['quality'])]
+            if not is_audio(profile['format']):
+                if profile['video_codec'] == 'copy':
+                    parts.append(self.t('codec_copy'))
+                else:
+                    parts.append(('H.264' if profile['video_codec'] == 'h264' else 'H.265') + f" RF {profile['crf']} · "
+                                 + self.t('speed_' + profile['encoder_preset']))
+                if profile['fps'] != 'auto':
+                    parts.append(self.t('fps_' + profile['fps']))
+                if profile['mute']:
+                    parts.append(self.t('sum_muted'))
+                if profile['subtitles']:
+                    parts.append(self.t('sum_subs', langs=profile['sub_langs']))
+                if profile['chapters']:
+                    parts.append(self.t('sum_chapters'))
+            elif profile['format'] != 'WAV':
+                parts.append(self.t('sum_cover'))
+            if profile['normalize']:
+                parts.append(self.t('sum_normalized'))
+            try:
+                section = trim_range(self.trim_start.get(), self.trim_end.get())
+            except ValueError:
+                section = None
+                parts.append('⚠ ' + self.t('range'))
+            if section:
+                parts.append(self.t('sum_range', start=format_time(section[0]), end=format_time(section[1]) or self.t('sum_to_end')))
+            return ' · '.join(parts) + '   →   ' + self.destination_preview()
+
+        # ---- Language and theme ---------------------------------------------------------
+
         def refresh_language(self):
             for widget, key in self.text_widgets:
                 widget.configure(text=self.t(key))
+            for index, key in enumerate(self.tab_keys):
+                self.notebook.tab(index, text=self.t(key))
             for col in ('selected', 'title', 'source', 'duration', 'state'):
                 arrow = (' ▼' if self.sort_reverse else ' ▲') if col == self.sort_column else ''
                 self.table.heading(col, text=self.t(col) + arrow, command=lambda c=col: self.sort_by(c))
+            self.selection_btn.configure(text=self.t('selection_menu'))
+            self.selection_menu.delete(0, 'end')
+            self.selection_menu.add_command(label=self.t('select_all'), command=lambda: self.select_all(True))
+            self.selection_menu.add_command(label=self.t('select_results'), command=self.select_visible)
+            self.selection_menu.add_command(label=self.t('failed_selection'), command=self.select_failed)
+            self.selection_menu.add_separator()
+            self.selection_menu.add_command(label=self.t('clear_selection'), command=lambda: self.select_all(False))
             self.format_changed()
             for video_id in self.entries:
                 self.render_state(video_id)
@@ -269,25 +582,32 @@ def run_gui(test_callback=None):
             self.update_selection()
             # Right alignment preserves the natural reading direction for Arabic.
             rtl = self.language == 'ar'
-            self.url_entry.configure(justify='right' if rtl else 'left')
-            self.search_entry.configure(justify='right' if rtl else 'left')
+            for entry in (self.url_entry, self.search_entry):
+                entry.configure(justify='right' if rtl else 'left')
             self.table.column('title', anchor='e' if rtl else 'w')
 
         def apply_theme(self):
             dark = self.theme == 'dark'
             bg, panel, fg, muted, field, border = ('#101820', '#1A2632', '#F1F5F9', '#B9C8D7', '#111C27', '#344859') if dark else ('#EDF3F5', '#FFFFFF', '#182E3D', '#536B7A', '#F8FAFC', '#D6E2E8')
             hover = '#263A54' if dark else '#E5EEFA'
+            save_bg = '#14303D' if dark else '#E2F1EE'
+            accent = '#75DEC2' if dark else '#0B6B5E'
             self.root.configure(bg=bg)
             self.instagram_icon.configure(bg=bg)
             s = self.style
-            s.configure('.', font=('Nirmala UI' if self.language == 'hi' else 'Segoe UI', 9), background=bg, foreground=fg)
+            font = 'Nirmala UI' if self.language == 'hi' else 'Segoe UI'
+            s.configure('.', font=(font, 9), background=bg, foreground=fg)
             s.configure('TFrame', background=bg)
             s.configure('Panel.TFrame', background=panel)
+            s.configure('Save.TFrame', background=save_bg)
             s.configure('TLabel', background=bg, foreground=fg)
             s.configure('Source.TLabel', background=bg, foreground=fg)
             s.configure('SourceMuted.TLabel', background=bg, foreground=muted)
             s.configure('Panel.TLabel', background=panel, foreground=fg)
+            s.configure('Accent.TLabel', background=panel, foreground=accent, font=(font, 9, 'bold'))
             s.configure('Muted.TLabel', background=panel, foreground=muted)
+            s.configure('Save.TLabel', background=save_bg, foreground=fg)
+            s.configure('SaveTitle.TLabel', background=save_bg, foreground=accent, font=(font, 10, 'bold'))
             s.configure('Footer.TLabel', background=bg, foreground=muted)
             s.configure('Header.TFrame', background='#102B3B')
             s.configure('Header.TLabel', background='#102B3B', foreground='white')
@@ -295,21 +615,25 @@ def run_gui(test_callback=None):
             s.configure('Header.TButton', background='#23495D', foreground='white')
             s.map('Header.TButton', background=[('active', '#315E72')], foreground=[('active', 'white')])
             s.configure('Accent.TButton', background='#D8F4ED' if not dark else '#214D4A', foreground=fg)
-            s.configure('TNotebook', background=bg, borderwidth=0, bordercolor=border, lightcolor=border, darkcolor=border)
-            s.configure('TNotebook.Tab', padding=(14, 8), background=border, foreground=fg, bordercolor=border, lightcolor=border, darkcolor=border)
-            s.map('TNotebook.Tab', background=[('selected', panel)], foreground=[('selected', fg)])
+            s.configure('TNotebook', background=bg, borderwidth=0, bordercolor=border, lightcolor=border, darkcolor=border, tabmargins=(0, 0, 0, 0))
+            s.configure('TNotebook.Tab', padding=(14, 7), background=border, foreground=fg, bordercolor=border, lightcolor=border, darkcolor=border)
+            s.map('TNotebook.Tab', background=[('selected', panel), ('active', hover)], foreground=[('selected', fg)])
             s.configure('Filter.TRadiobutton', padding=(9, 6), background=panel, foreground=fg)
             s.layout('Filter.TRadiobutton', [('Radiobutton.padding', {'children': [('Radiobutton.label', {'sticky': 'nswe'})], 'sticky': 'nswe'})])
             s.map('Filter.TRadiobutton', background=[('selected', '#237E73'), ('active', hover)], foreground=[('selected', 'white')])
             s.configure('TButton', padding=(7, 6), background=border, foreground=fg, borderwidth=0)
-            s.configure('Toolbar.TButton', padding=(5, 6), font=('Nirmala UI' if self.language == 'hi' else 'Segoe UI', 9))
+            s.configure('Toolbar.TButton', padding=(6, 6), font=(font, 9))
             s.map('TButton', background=[('disabled', panel), ('pressed', '#3B5270' if dark else '#C7DAF5'), ('active', hover)], foreground=[('disabled', '#8C9BAF' if dark else '#64748B'), ('active', fg)])
-            s.configure('Primary.TButton', background='#147D70', foreground='white', padding=(12, 8))
+            s.configure('Primary.TButton', background='#147D70', foreground='white', padding=(14, 8), font=(font, 9, 'bold'))
             s.map('Primary.TButton', background=[('active', '#11665D'), ('disabled', border)], foreground=[('disabled', muted)])
+            s.configure('TMenubutton', padding=(8, 6), background=border, foreground=fg, arrowcolor=fg, bordercolor=border, lightcolor=border, darkcolor=border)
+            s.map('TMenubutton', background=[('active', hover), ('disabled', panel)], foreground=[('disabled', muted)])
             s.configure('TEntry', padding=7, fieldbackground=field, foreground=fg, bordercolor=border, lightcolor=border, darkcolor=border, insertcolor=fg)
             s.map('TEntry', bordercolor=[('focus', '#60A5FA')], fieldbackground=[('disabled', panel)], foreground=[('disabled', muted)])
             s.configure('TCombobox', padding=5, fieldbackground=field, background=border, foreground=fg, arrowcolor=fg, bordercolor=border, lightcolor=border, darkcolor=border)
             s.map('TCombobox', fieldbackground=[('disabled', panel), ('readonly', field)], foreground=[('disabled', muted), ('readonly', fg)], background=[('active', hover), ('readonly', border)], arrowcolor=[('disabled', muted), ('active', fg)], bordercolor=[('focus', '#60A5FA')])
+            s.configure('Horizontal.TScale', background='#1CA995', troughcolor=border, bordercolor=panel, lightcolor='#1CA995', darkcolor='#1CA995')
+            s.map('Horizontal.TScale', background=[('disabled', border)], lightcolor=[('disabled', border)], darkcolor=[('disabled', border)])
             # Clam has light hover/selected defaults: override all indicator states.
             for control in ('TCheckbutton', 'TRadiobutton', 'Mode.TRadiobutton'):
                 s.configure(control, background=panel, foreground=fg, padding=(2, 6), indicatorbackground=field, indicatorforeground=fg, bordercolor=border, lightcolor=border, darkcolor=border)
@@ -319,6 +643,10 @@ def run_gui(test_callback=None):
             self.root.option_add('*TCombobox*Listbox.foreground', fg)
             self.root.option_add('*TCombobox*Listbox.selectBackground', '#2563EB')
             self.root.option_add('*TCombobox*Listbox.selectForeground', '#FFFFFF')
+            for menu in (self.selection_menu, getattr(self, 'context_menu', None)):
+                if menu:
+                    menu.configure(background=panel, foreground=fg, activebackground='#147D70', activeforeground='white',
+                                   disabledforeground=muted)
             s.configure('Treeview', rowheight=36, background=panel, fieldbackground=panel, foreground=fg, borderwidth=0,
                         bordercolor=panel, lightcolor=panel, darkcolor=panel)
             s.layout('Treeview.Item', [('Treeitem.padding', {'sticky': 'nswe', 'children': [('Treeitem.image', {'side': 'left', 'sticky': ''}), ('Treeitem.text', {'side': 'left', 'sticky': ''})]})])
@@ -359,15 +687,14 @@ def run_gui(test_callback=None):
             dialog.title(self.t('settings'))
             dialog.transient(self.root)
             dialog.resizable(False, False)
-            icon = Path(getattr(sys, '_MEIPASS', APP_DIR)) / 'app.ico'
-            if icon.exists():
-                dialog.iconbitmap(str(icon))
+            self.set_icon(dialog)
             frame = ttk.Frame(dialog, padding=18)
             frame.pack(fill='both', expand=True)
             ttk.Label(frame, text=self.t('settings'), font=('Segoe UI', 16, 'bold')).pack(anchor='w')
             ttk.Label(frame, text=self.t('settings_hint'), wraplength=430).pack(anchor='w', pady=(4, 16))
             tabs = ttk.Notebook(frame)
             tabs.pack(fill='both', expand=True)
+            self.settings_tabs = tabs
             appearance = ttk.Frame(tabs, padding=16, style='Panel.TFrame')
             network = ttk.Frame(tabs, padding=16, style='Panel.TFrame')
             storage = ttk.Frame(tabs, padding=16, style='Panel.TFrame')
@@ -600,7 +927,12 @@ def run_gui(test_callback=None):
                 menu.grab_release()
 
         def save_settings(self):
-            self.settings = {'url': self.url.get(), 'output': self.output.get(), 'channel_subfolders': self.channel_subfolders.get(), 'artist_subfolders': self.artist_subfolders.get(), 'playlist_subfolders': self.playlist_subfolders.get(), 'format': self.fmt.get(), 'quality': self.quality.get(), 'scope': self.scope.get(), 'speed': self.speed_mode.get(), 'engine': self.engine.get(), 'clipboard_watch': self.clipboard_watch.get(), 'language': self.language, 'theme': self.theme}
+            self.settings = {'url': self.url.get(), 'output': self.output.get(), 'channel_subfolders': self.channel_subfolders.get(),
+                             'artist_subfolders': self.artist_subfolders.get(), 'playlist_subfolders': self.playlist_subfolders.get(),
+                             **self.current_profile(), 'organize': self.organize.get(), 'name_pattern': self.name_pattern.get(),
+                             'preset': self.preset_id.get(), 'user_presets': self.user_presets,
+                             'scope': self.scope.get(), 'speed': self.speed_mode.get(), 'engine': self.engine.get(),
+                             'clipboard_watch': self.clipboard_watch.get(), 'language': self.language, 'theme': self.theme}
             if not self.persistence_enabled:
                 return
             self.config_file.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -656,10 +988,13 @@ def run_gui(test_callback=None):
 
         def update_selection(self):
             self.selection_text.set(self.t('summary', total=len(self.entries), visible=len(self.visible_ids), selected=len(self.selected_ids)))
-            self.start_btn.configure(state='normal' if self.entries and self.selected_ids and not self.process and not self.installing else 'disabled')
-            for widget in (self.all_btn, self.clear_btn, self.results_btn, self.remove_btn):
-                widget.configure(state='normal' if self.entries and not self.process and not self.installing else 'disabled')
-            self.failed_btn.configure(state='normal' if any(s[0] == 'failed' for s in self.states.values()) and not self.process and not self.installing else 'disabled')
+            idle = not self.process and not self.installing
+            self.start_btn.configure(state='normal' if self.entries and self.selected_ids and idle else 'disabled')
+            self.selection_btn.configure(state='normal' if self.entries and idle else 'disabled')
+            self.remove_btn.configure(state='normal' if self.selected_ids and idle else 'disabled')
+            failed = any(s[0] == 'failed' for s in self.states.values())
+            if self.selection_menu.index('end') is not None:
+                self.selection_menu.entryconfigure(2, state='normal' if failed else 'disabled')
 
         def apply_search(self, *args):
             words = search_text(self.search.get()).split()
@@ -762,7 +1097,8 @@ def run_gui(test_callback=None):
             if self.process:
                 return
             for i in list(self.selected_ids):
-                self.table.delete(i)
+                if self.table.exists(i):
+                    self.table.delete(i)
                 self.entries.pop(i, None)
                 self.thumbnail_images.pop(i, None)
                 self.thumbnail_requested.discard(i)
@@ -771,24 +1107,18 @@ def run_gui(test_callback=None):
             self.apply_search()
             self.save_queue()
 
-        def format_changed(self, event=None):
-            self.quality_values = AUDIO_QUALITIES if self.fmt.get() == 'MP3' else VIDEO_QUALITIES
-            if self.quality.get() not in self.quality_values:
-                self.quality.set(self.quality_values[0])
-            self.quality_box.configure(values=[self.t('best') if q == 'En yüksek' else q for q in self.quality_values])
-            self.quality_box.current(self.quality_values.index(self.quality.get()))
-
         def choose_folder(self):
-            path = filedialog.askdirectory(title=self.t('choose'), initialdir=self.output.get() if Path(self.output.get()).exists() else str(PROJECT))
+            path = filedialog.askdirectory(parent=self.root, title=self.t('choose'), initialdir=self.output.get() if Path(self.output.get()).exists() else str(PROJECT))
             if path:
-                self.output.set(path)
+                self.output.set(str(Path(path)))
+                self.actual_folder = None
+                self.save_settings()
 
         def busy(self, active):
             for widget in (self.list_btn, self.add_btn, self.paste_btn, self.url_entry, self.settings_btn):
                 widget.configure(state='disabled' if active else 'normal')
-            for widget in (self.format_box, self.quality_box):
-                widget.configure(state='disabled' if active else 'readonly')
             self.stop_btn.configure(state='normal' if active else 'disabled')
+            self.apply_control_states()
             self.update_selection()
 
         def offer_node_install(self, action):
@@ -869,6 +1199,10 @@ def run_gui(test_callback=None):
                     if not selected_entries:
                         raise ValueError(self.t('need_selection'))
                     url = selected_entries[0]['url']
+                    try:
+                        trim_range(self.trim_start.get(), self.trim_end.get())
+                    except ValueError:
+                        raise ValueError(self.t('invalid_range'))
                 else:
                     try:
                         _, url = normalize_source(self.url.get())
@@ -890,7 +1224,11 @@ def run_gui(test_callback=None):
                 events_file = job_dir / (token + '.events.jsonl')
                 log_file = job_dir / (token + '.log')
                 job_path = job_dir / (token + '.json')
-                job = {**self.settings, 'url': url, 'output': str(folder), 'action': 'download' if action == 'download' else 'list', 'all_tabs': self.scope.get() != 'Yalnızca Videolar sekmesi', 'events': str(events_file), 'log': str(log_file)}
+                job = {**self.settings, 'url': url, 'output': str(folder), 'action': 'download' if action == 'download' else 'list',
+                       'all_tabs': self.scope.get() != 'Yalnızca Videolar sekmesi', 'events': str(events_file), 'log': str(log_file),
+                       'trim_start': self.trim_start.get().strip(), 'trim_end': self.trim_end.get().strip(),
+                       'type_folder': self.t('folder_audio' if is_audio(self.fmt.get()) else 'folder_video')}
+                job.pop('user_presets', None)
                 if action == 'download':
                     job.update(selected_entries=selected_entries, channel_title=self.channel_title or self.t('queue'))
                 job_path.write_text(json.dumps(job, ensure_ascii=False), encoding='utf-8')
@@ -977,6 +1315,8 @@ def run_gui(test_callback=None):
                     self.set_state(self.current_id, 'processing')
                 elif event.get('code') == 'queue_pause':
                     self.status.set(self.t('queue_pause'))
+                elif event.get('code') == 'no_subtitles':
+                    self.detail.set(self.t('no_subtitles'))
                 elif 'birleştir' in text or 'Ses hazırlan' in text:
                     self.status.set(self.t('processing'))
                     self.set_state(self.current_id, 'processing')
@@ -1073,7 +1413,7 @@ def run_gui(test_callback=None):
                 subprocess.Popen(['taskkill', '/PID', str(self.process.pid), '/T', '/F'], creationflags=NO_WINDOW, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
         def open_folder(self):
-            folder = Path(self.actual_folder or self.output.get())
+            folder = Path(self.actual_folder or self.destination_preview())
             folder.mkdir(parents=True, exist_ok=True)
             os.startfile(str(folder))
 

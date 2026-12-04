@@ -1,0 +1,35 @@
+name: README screenshots
+# Renders docs/images on Windows with sample rows (no network, no user files)
+# and commits them to release branches, so README always shows the real UI.
+on:
+  push:
+    branches: ['release/**']
+    paths: ['.github/workflows/screenshots.yml', 'program/tekniva_gui.py', 'program/screenshots.py', 'program/translations.py', 'program/profiles.py']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  render:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+          cache: pip
+      - run: python -m pip install -r requirements.txt
+      - name: Use a desktop-sized screen
+        continue-on-error: true
+        shell: pwsh
+        run: Set-DisplayResolution -Width 1920 -Height 1080 -Force
+      - run: python program/kanal_indirici.py --screenshots docs/images
+      - name: Commit changed screenshots
+        shell: bash
+        run: |
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add docs/images/*.png
+          if git diff --cached --quiet; then echo 'Screenshots unchanged'; exit 0; fi
+          git commit -m 'Update README screenshots from Windows'
+          git push

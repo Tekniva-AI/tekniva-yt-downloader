@@ -2,6 +2,31 @@
 
 Yayımlanan kullanıcı güncellemelerinde sürüm numarası artırılır. Beta sürümleri GitHub'da prerelease olarak işaretlenir.
 
+## [0.2.0-beta](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.2.0-beta) — 2026-12-04
+
+Büyük güncelleme: HandBrake tarzı çıktı ayarları ve yeni arayüz.
+
+### Eklendi
+
+- Ön ayar listesi: Video en yüksek kalite, 1080p H.264, 720p H.265, Sessiz video, Arşiv MKV, MP3 320 kbps, MP3 eşit ses seviyesi, M4A orijinal, FLAC. Kendi ön ayarlarını kaydetme ve silme.
+- Özet / Video / Ses / Altyazı ve bölümler sekmeleri; çıkacak dosyayı ve hedef klasörü gösteren özet satırı.
+- Video kodeki: Orijinal (yeniden kodlama yok), H.264, H.265/HEVC; sabit kalite RF 14–35, kodlama hızı, 30/60 fps sınırı. Tek FFmpeg geçişinde uygulanır, ilerleme yüzdesi gösterilir.
+- Sesi tamamen kapatma: ses akışı hiç indirilmez; tek dosyalı kaynakta görüntü yeniden kodlanmadan ses çıkarılır.
+- Ses seviyesi eşitleme (EBU R128, −14 LUFS) video ve ses çıktılarında.
+- Yeni biçimler: MKV, M4A ve OPUS (özgün akış kopyası), FLAC, WAV. MP3/M4A/OPUS/FLAC için kapak ve etiketler Mutagen ile yazılır.
+- Altyazıları videoya gömme (dil listesi, otomatik altyazı seçeneği) ve bölüm işaretleri/başlık bilgisi. Altyazı alınamazsa video altyazısız indirilir.
+- Kesit indirme (başlangıç/bitiş zamanı); dosya adına kesit eklenir.
+- Pencerenin altında her zaman görünen kayıt çubuğu: kayıt yeri, Klasör seç, Klasörü aç, Türe göre (Video / Müzik) klasörleme ve Sanatçı - Başlık dosya adı.
+- README ekran görüntülerini örnek veriyle üreten `--screenshots` geliştirici modu; Windows CI bu görselleri artefakt olarak üretir.
+- 9 yeni test: ön ayarlar, seçenekler, gerçek H.264/H.265/sessiz dönüştürme, beş ses biçiminde kapak/etiket, gerçek kesit ve sessiz indirme, klasörleme, altyazı geri dönüşü ve arayüz.
+
+### Değiştirildi
+
+- Araç çubuğu ön ayar odaklı oldu; seçim düğmeleri tek **Seçim** menüsünde toplandı, kuyrukta daha fazla satır görünür.
+- Biçim ve kalite Özet sekmesine, Klasörü aç kayıt çubuğuna taşındı. Kayıt klasörü ve alt klasör tercihleri Ayarlar'da da kalır.
+- “Zaten indirildi” kimliği yalnızca çıktıyı değiştiren ayarlarda değişir; 0.1.x MP4/MP3 kayıtları korunur.
+- Windows dışındaki Tk sürümlerinde .ico simgesi okunamazsa uygulama açılmaya devam eder.
+
 ## [0.1.8-beta](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.1.8-beta) — 2026-10-14
 
 ### Eklendi ve yenilendi

@@ -9,6 +9,21 @@ import time
 from pathlib import Path
 
 
+class patch_extract:
+    """Serve a fixed info dict instead of contacting a site."""
+
+    def __init__(self, yt_dlp, info):
+        self.cls, self.info = yt_dlp.YoutubeDL, info
+
+    def __enter__(self):
+        self.original = self.cls.extract_info
+        info = self.info
+        self.cls.extract_info = lambda downloader, *args, **kwargs: dict(info)
+
+    def __exit__(self, *args):
+        self.cls.extract_info = self.original
+
+
 def verify_media(report_path):
     import yt_dlp
     from PIL import Image
@@ -84,6 +99,30 @@ def verify_media(report_path):
                     passes = sum('ffmpeg command line:' in message and '.mp3' in message for message in logger.messages)
                     results.append({'case': label, 'engine': job['engine'], 'seconds': round(time.monotonic() - started, 3), 'mp3_ffmpeg_passes': passes,
                                     'retries': [m for m in logger.messages if 'Fresh URL retry' in m]})
+                # Packaged FFmpeg must carry the encoders offered by the output profiles.
+                for label, change, expected in [('H.264 normalized', {'video_codec': 'h264', 'normalize': True, 'encoder_preset': 'veryfast'}, ('Video: h264', 'Audio: aac')),
+                                                ('H.265 muted', {'video_codec': 'h265', 'mute': True, 'encoder_preset': 'veryfast'}, ('Video: hevc',)),
+                                                ('OPUS normalized', {'format': 'OPUS', 'quality': 'Orijinal', 'normalize': True}, ('Audio: opus',)),
+                                                ('FLAC', {'format': 'FLAC', 'quality': 'Kayıpsız'}, ('Audio: flac',))]:
+                    output = root / label
+                    output.mkdir()
+                    job = {'format': 'MP4', 'quality': 'En yüksek', **change}
+                    options = make_options(job, output, Logger(), {'progress': lambda event: None, 'postprocess': lambda event: None})
+                    info = {'id': label, 'title': 'Fixture', 'artist': 'Test Artist', 'duration': 1.4, 'webpage_url': url,
+                            'extractor_key': 'Generic', 'url': url, 'ext': 'mp4', 'vcodec': 'h264', 'acodec': 'aac',
+                            'thumbnails': [{'url': f'http://127.0.0.1:{server.server_port}/cover.png', 'id': 'cover'}]}
+                    started = time.monotonic()
+                    with patch_extract(yt_dlp, info):
+                        download_with_recovery(url, options, lambda *args, **kwargs: None)
+                    files = [path for path in output.iterdir() if path.is_file()]
+                    assert len(files) == 1, (label, [p.name for p in files])
+                    description = subprocess.run([ffmpeg_path(), '-hide_banner', '-i', str(files[0])], capture_output=True,
+                                                 creationflags=NO_WINDOW).stderr.decode(errors='replace')
+                    for text in expected:
+                        assert text in description, (label, description)
+                    if 'mute' in change:
+                        assert 'Audio:' not in description, (label, description)
+                    results.append({'case': label, 'seconds': round(time.monotonic() - started, 3)})
                 optimized = next(item for item in results if item['case'] == 'MP3')
                 baseline = next(item for item in results if item['case'] == 'Baseline MP3')
                 assert optimized['mp3_ffmpeg_passes'] == 1, results
