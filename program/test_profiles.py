@@ -24,7 +24,36 @@ class SilentLog:
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    """Static files with byte ranges, as FFmpeg's HTTP reader expects from a CDN."""
+    protocol_version = 'HTTP/1.1'
+
     def log_message(self, *args): pass
+
+    def do_GET(self):
+        path = Path(self.translate_path(self.path.split('?')[0]))
+        if not path.is_file():
+            return self.send_error(404)
+        data = path.read_bytes()
+        start, end = 0, len(data) - 1
+        header = self.headers.get('Range', '')
+        if header.startswith('bytes='):
+            first, _, last = header[6:].split(',')[0].partition('-')
+            start = int(first) if first else max(0, len(data) - int(last))
+            end = min(int(last), len(data) - 1) if first and last else end
+        if start >= len(data):
+            self.send_response(416)
+            self.send_header('Content-Range', f'bytes */{len(data)}')
+            self.send_header('Content-Length', '0')
+            self.end_headers()
+            return
+        self.send_response(206 if header else 200)
+        self.send_header('Content-Type', self.guess_type(str(path)))
+        self.send_header('Accept-Ranges', 'bytes')
+        self.send_header('Content-Length', str(end - start + 1))
+        if header:
+            self.send_header('Content-Range', f'bytes {start}-{end}/{len(data)}')
+        self.end_headers()
+        self.wfile.write(data[start:end + 1])
 
 
 HOOKS = {'progress': lambda event: None, 'postprocess': lambda event: None}
@@ -40,7 +69,7 @@ def fixture(root, name='sample.mp4', seconds=2):
     path = Path(root) / name
     subprocess.run([ffmpeg_path(), '-hide_banner', '-loglevel', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=25',
                     '-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100', '-t', str(seconds), '-c:v', 'libx264',
-                    '-c:a', 'aac', '-shortest', str(path)], check=True, capture_output=True)
+                    '-c:a', 'aac', '-shortest', '-movflags', '+faststart', str(path)], check=True, capture_output=True)
     return path
 
 
