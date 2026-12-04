@@ -278,7 +278,7 @@ def run_gui(test_callback=None):
             self.open_btn = self.button(savebar, 'open', self.open_folder)
             self.open_btn.pack(side='left')
             self.label(savebar, 'organize', style='Save.TLabel').pack(side='left', padx=(16, 6))
-            self.organize_choice = Choice(self, savebar, self.organize, ORGANIZE_MODES, lambda value: self.t('organize_' + value), 20, self.output_changed)
+            self.organize_choice = Choice(self, savebar, self.organize, ORGANIZE_MODES, lambda value: self.t('organize_' + value), 25, self.output_changed)
             self.organize_choice.box.pack(side='left')
             self.label(savebar, 'file_name', style='Save.TLabel').pack(side='left', padx=(12, 6))
             self.name_choice = Choice(self, savebar, self.name_pattern, NAME_PATTERNS, lambda value: self.t('name_' + value), 14, self.output_changed)
