@@ -18,10 +18,12 @@ from urllib.parse import urlparse, parse_qs
 APP_DIR = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
 from dependencies import node_path, node_runtime_options, install_node, ffmpeg_path
 from transfer import create_downloader
+from profiles import (VIDEO_QUALITIES, AUDIO_QUALITIES, LOUDNORM, clean_profile, is_audio, trim_range,
+                      range_suffix, variant_key)
 PROJECT = APP_DIR.parent
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
-VIDEO_QUALITIES = ['En yüksek', '2160p (4K)', '1440p (2K)', '1080p', '720p', '480p', '360p']
-AUDIO_QUALITIES = ['320 kbps', '192 kbps', '128 kbps']
+AUDIO_CODECS = {'MP3': 'mp3', 'M4A': 'm4a', 'OPUS': 'opus', 'FLAC': 'flac', 'WAV': 'wav'}
+AUDIO_SELECTORS = {'M4A': 'bestaudio[ext=m4a]/bestaudio/best', 'OPUS': 'bestaudio[acodec=opus]/bestaudio/best'}
 SPEED_MODES = ['Otomatik (önerilen)', 'Hızlı (8 bağlantı)', 'Dengeli (4 bağlantı)', 'Uyumlu (1 bağlantı)']
 
 
@@ -174,15 +176,28 @@ def get_entries(job, logger):
     return entries, channel_title, skipped_live
 
 
+def video_selector(profile):
+    cap = re.match(r'(\d+)p', profile['quality'])
+    height = f'[height<={cap[1]}]' if cap else ''
+    rate = f'[fps<={profile["fps"]}]' if profile['fps'] != 'auto' else ''
+    def build(extra):
+        # A muted file never needs the audio stream: download only the picture.
+        return f'bv*{height}{extra}/b{height}{extra}' if profile['mute'] else f'bv*{height}{extra}+ba/b{height}{extra}'
+    # A frame-rate limit falls back to the normal choice when no stream matches.
+    return build(rate) + ('/' + build('') if rate else '')
+
+
 def make_options(job, folder, logger, hooks):
-    import imageio_ffmpeg
+    profile = clean_profile(job)
+    paths = metadata_paths(folder, job)
+    progress_file = str(paths['root'] / 'ffmpeg-progress.txt')
     options = {
         'ffmpeg_location': ffmpeg_path(),
         'js_runtimes': node_runtime_options(APP_DIR),
         'cachedir': str(APP_DIR / 'veri' / 'cache'),
         'outtmpl': str(folder / '%(title).180B.%(ext)s'),
         'windowsfilenames': True,
-        'download_archive': str(metadata_paths(folder, job)['archive']),
+        'download_archive': str(paths['archive']),
         'continuedl': True, 'overwrites': False,
         'retries': 3, 'fragment_retries': 3, 'extractor_retries': 2,
         'retry_sleep_functions': {'http': lambda n: min(2 ** n, 20), 'fragment': lambda n: min(2 ** n, 20)},
@@ -190,32 +205,52 @@ def make_options(job, folder, logger, hooks):
         'concurrent_fragment_downloads': connection_count(job),
         'tekniva_transfer': job.get('speed', SPEED_MODES[0]),
         'tekniva_engine': job.get('engine', 'curl_cffi'),
+        'tekniva_progress': progress_file,
         'http_chunk_size': 8 * 1024**2,
         'socket_timeout': 25,
         'noplaylist': True,
         'sleep_interval': 0, 'max_sleep_interval': 0, 'sleep_interval_requests': 0.5,
         'postprocessor_args': {name + '+ffmpeg_o': ['-movflags', '0', '-nostats', '-stats_period', '0.5',
-                                                   '-progress', str(metadata_paths(folder, job)['root'] / 'ffmpeg-progress.txt')]
+                                                   '-progress', progress_file]
                                for name in ('merger', 'videoremuxer', 'extractaudio', 'fixupm3u8', 'fixupm4a',
                                             'fixupstretched', 'fixuptimestamp', 'fixupduration')},
         'noprogress': True, 'logger': logger,
         'progress_hooks': [hooks['progress']],
         'postprocessor_hooks': [hooks['postprocess']],
     }
-    if job['format'] == 'MP3':
-        cover_folder = metadata_paths(folder, job)['root'] / 'kapaklar'
-        options.update(format='bestaudio/best', writethumbnail=True, tekniva_mp3=True,
-                       outtmpl={'default': options['outtmpl'], 'thumbnail': str(cover_folder / '%(id)s.%(ext)s')},
-                       postprocessors=[
-                           {'key': 'FFmpegExtractAudio', 'preferredcodec': 'mp3', 'preferredquality': job['quality'].split()[0]},
-                       ])
+    fmt = profile['format']
+    if is_audio(fmt):
+        cover_folder = paths['root'] / 'kapaklar'
+        extract = {'key': 'FFmpegExtractAudio', 'preferredcodec': AUDIO_CODECS[fmt]}
+        if fmt == 'MP3':
+            extract['preferredquality'] = profile['quality'].split()[0]
+        options.update(format=AUDIO_SELECTORS.get(fmt, 'bestaudio/best'), postprocessors=[extract])
+        if fmt != 'WAV':
+            options.update(writethumbnail=True, tekniva_tags=True,
+                           outtmpl={'default': options['outtmpl'], 'thumbnail': str(cover_folder / '%(id)s.%(ext)s')})
+        if profile['normalize'] and fmt in ('MP3', 'FLAC', 'WAV'):
+            # These formats are always encoded once; the filter joins that pass.
+            options['postprocessor_args']['extractaudio+ffmpeg_o'] += ['-af', LOUDNORM]
     else:
-        cap = re.match(r'(\d+)p', job['quality'])
-        selector = f'bv*[height<={cap[1]}]+ba/b[height<={cap[1]}]' if cap else 'bv*+ba/b'
-        options.update(format=selector, format_sort=['res', 'fps'],
-                       merge_output_format='mp4', postprocessors=[{
-                           'key': 'FFmpegVideoRemuxer', 'preferedformat': 'mp4',
+        container = fmt.lower()
+        options.update(format=video_selector(profile), format_sort=['res', 'fps'],
+                       merge_output_format=container, postprocessors=[{
+                           'key': 'FFmpegVideoRemuxer', 'preferedformat': container,
                        }])
+        if profile['subtitles']:
+            options.update(writesubtitles=True, writeautomaticsub=profile['auto_subs'],
+                           subtitleslangs=profile['sub_langs'].split(','), subtitlesformat='srt/vtt/best',
+                           outtmpl={'default': options['outtmpl'], 'subtitle': str(paths['root'] / 'altyazilar' / '%(id)s.%(ext)s')})
+            options['postprocessors'].append({'key': 'FFmpegEmbedSubtitle', 'already_have_subtitle': False})
+        if profile['chapters']:
+            options['postprocessors'].append({'key': 'FFmpegMetadata', 'add_chapters': True, 'add_metadata': True,
+                                              'add_infojson': False})
+    if any(profile[key] != default for key, default in (('video_codec', 'copy'), ('mute', False), ('normalize', False))):
+        options['tekniva_profile'] = profile
+    section = trim_range(job.get('trim_start'), job.get('trim_end'))
+    if section:
+        from yt_dlp.utils import download_range_func
+        options.update(download_ranges=download_range_func(None, [section]), force_keyframes_at_cuts=False)
     return options
 
 
@@ -285,16 +320,16 @@ def download_with_recovery(url, options, emit, sleep=time.sleep):
             current['extractor_args'] = {'youtube': {'player_client': ['default', 'web_safari']}}
             current['format_sort'] = ['res', 'fps', 'proto:m3u8_native']
             selector = current.get('format', 'bv*+ba/b')
-            if selector == 'bestaudio/best':
+            if selector.startswith('bestaudio'):
                 current['format'] = 'bestaudio[protocol^=m3u8]/best[protocol^=m3u8]'
             else:
                 current['format'] = selector.replace('bv*', 'bv*[protocol^=m3u8]').replace('+ba', '+ba[protocol^=m3u8]').replace('/b', '/b[protocol^=m3u8]')
             current['concurrent_fragment_downloads'] = min(4, current.get('concurrent_fragment_downloads', 1))
         try:
             with create_downloader(current) as downloader:
-                if current.get('tekniva_mp3'):
-                    from media_processing import FastMP3TagsPP
-                    downloader.add_post_processor(FastMP3TagsPP(downloader))
+                from media_processing import media_postprocessors
+                for processor in media_postprocessors(downloader, current):
+                    downloader.add_post_processor(processor)
                 info = downloader.extract_info(url, download=False)
                 if not info:
                     raise yt_dlp.utils.DownloadError('Video bilgisi alınamadı.')
@@ -305,6 +340,13 @@ def download_with_recovery(url, options, emit, sleep=time.sleep):
                     raise yt_dlp.utils.DownloadError('Alternatif bağlantı daha düşük kalite sunuyor. Kalite düşürülmedi; daha sonra tekrar deneyin.')
                 return downloader.process_ie_result(info, download=True)
         except yt_dlp.utils.DownloadError as error:
+            if current.get('writesubtitles') and 'subtitle' in str(error).casefold():
+                # Missing subtitles must not cost the video itself.
+                options = {**options, 'writesubtitles': False, 'writeautomaticsub': False,
+                           'postprocessors': [pp for pp in options.get('postprocessors', []) if pp.get('key') != 'FFmpegEmbedSubtitle']}
+                options['logger'].warning('Subtitles unavailable; continuing without them: ' + str(error))
+                emit('status', text='Altyazı alınamadı; video altyazısız indiriliyor…', code='no_subtitles')
+                continue
             if attempt == 2 or not retryable_error(error):
                 raise
             if error_code(error) == 'tls':
@@ -326,6 +368,8 @@ def output_folder(job, entry=None, channel_title='Kanal'):
     item = entry or {}
     channel = item.get('channel') or channel_title
     components = []
+    if job.get('organize') == 'type':
+        components.append(job.get('type_folder') or ('Müzik' if is_audio(job.get('format', 'MP4')) else 'Video'))
     if job.get('channel_subfolders', False):
         components.append(channel)
     if job.get('artist_subfolders', False):
@@ -369,7 +413,7 @@ def metadata_paths(folder, job):
     key = hashlib.sha256(os.path.normcase(str(Path(folder).resolve())).encode('utf-8')).hexdigest()[:24]
     state = APP_DIR / 'veri' / 'indirmeler' / key
     state.mkdir(parents=True, exist_ok=True)
-    variant = hashlib.sha256((job['format'] + '|' + job['quality']).encode('utf-8')).hexdigest()[:16]
+    variant = hashlib.sha256(variant_key(job).encode('utf-8')).hexdigest()[:16]
     paths = {'root': state, 'archive': state / ('tamamlananlar-' + variant + '.txt'),
              'names': state / 'dosya-adlari.json', 'list': state / 'video-listesi.json', 'report': state / 'sonuc.json'}
     (state / 'konum.json').write_text(json.dumps({'folder': str(Path(folder).resolve())}, ensure_ascii=False), encoding='utf-8')
@@ -391,6 +435,21 @@ def metadata_paths(folder, job):
                 backup.mkdir(exist_ok=True)
                 source.replace(backup / (uuid.uuid4().hex[:8] + '-' + old.lstrip('.')))
     return paths
+
+
+def file_name_entry(job, entry):
+    """Name key and title for the selected naming pattern and section."""
+    title, key = entry['title'], entry['id']
+    if job.get('name_pattern') == 'artist_title':
+        prefix = (entry.get('artist') or entry.get('channel') or '').strip()
+        if prefix and not search_text(title).startswith(search_text(prefix)):
+            title = prefix + ' - ' + title
+        key += '|artist'
+    suffix = range_suffix(job)
+    if suffix:
+        title += suffix
+        key += '|' + suffix.strip(' []')
+    return {'id': key, 'title': title}
 
 
 def reserve_title(folder, entry, names, names_file=None):
@@ -491,9 +550,10 @@ def run_worker(job_path):
             names_file = paths['names']
             names = json.loads(names_file.read_text(encoding='utf-8')) if names_file.exists() else {}
             emit('current', id=entry['id'], title=entry['title'], index=index, total=len(entries), folder=str(folder))
-            if entry['id'] in archived_ids and archived_file_exists(folder, entry, names, job['format']):
+            name_entry = file_name_entry(job, entry)
+            if entry['id'] in archived_ids and archived_file_exists(folder, name_entry, names, job['format']):
                 skipped += 1
-                emit('item', id=entry['id'], state='Zaten indirildi', filepath=str(folder / (names.get(entry['id'], entry['title']) + '.' + job['format'].lower())))
+                emit('item', id=entry['id'], state='Zaten indirildi', filepath=str(folder / (names.get(name_entry['id'], entry['title']) + '.' + job['format'].lower())))
             else:
                 try:
                     if queue_downloads:
@@ -505,7 +565,7 @@ def run_worker(job_path):
                         forget_archived_id(archive, entry['id'])
                     if shutil.disk_usage(folder).free < 3 * 1024**3:
                         raise RuntimeError('Diskte yeterli boş alan yok. İndirme durduruldu.')
-                    stem = reserve_title(folder, entry, names, names_file)
+                    stem = reserve_title(folder, name_entry, names, names_file)
                     empty_media = folder / (stem + '.' + job['format'].lower())
                     if empty_media.resolve().parent == folder.resolve() and empty_media.is_file() and empty_media.stat().st_size == 0:
                         # yt-dlp's no-overwrite mode otherwise preserves an empty final file.

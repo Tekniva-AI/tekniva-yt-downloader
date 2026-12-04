@@ -14,7 +14,7 @@ Kod, çeviri, dokümantasyon, test ve hata bildirimleriyle katkıda bulunabilirs
 2. `git switch -c fix/aciklayici-ad` ile branch oluşturun.
 3. README'deki Python 3.13 / Node.js 22+ ortamını hazırlayın.
 4. Değişikliği dar kapsamlı tutun; mevcut davranışı ve yedi dilin anahtar bütünlüğünü koruyun.
-5. `python program/test_program.py` çalıştırın. Arayüz değişikliği yaptıysanız iki temada, küçük pencere boyutunda ve ilgili dillerde kontrol edin.
+5. `python program/test_program.py` ve `python program/test_profiles.py` çalıştırın. Arayüz değişikliği yaptıysanız iki temada, küçük pencere boyutunda ve ilgili dillerde kontrol edin.
 6. Commit yapıp fork'unuza push edin, ana depoya pull request açın.
 
 Doğrudan ana depoya yazma yetkisi gerekmez. Herkes kendi fork'unda commit yapabilir ve pull request gönderebilir; maintainer inceleyerek birleştirir. Windows CI kontrolü PR'larda otomatik çalışır.
