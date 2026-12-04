@@ -11,7 +11,8 @@ import threading
 import queue
 import io
 from urllib.parse import urlparse
-from dependencies import node_path, install_node, InstallCancelled
+from dependencies import node_path, install_node, InstallCancelled, ffmpeg_path
+import updates
 from pathlib import Path
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, simpledialog
@@ -127,6 +128,10 @@ def run_gui(test_callback=None):
             self.speed_mode = tk.StringVar(value=self.settings.get('speed', SPEED_MODES[0]))
             self.engine = tk.StringVar(value=self.settings.get('engine', 'curl_cffi') if self.settings.get('engine') in ('curl_cffi', 'aria2') else 'curl_cffi')
             self.clipboard_watch = tk.BooleanVar(value=self.settings.get('clipboard_watch', False))
+            self.auto_update = tk.BooleanVar(value=self.settings.get('auto_update', True))
+            self.update_events = queue.SimpleQueue()
+            self.update_ready = None
+            self.updating = False
             self.last_clipboard = None
             self.filter_mode = tk.StringVar(value='all')
             self.search = tk.StringVar()
@@ -144,6 +149,8 @@ def run_gui(test_callback=None):
             ttk.Label(header, text='YT Downloader', font=('Segoe UI', 12), style='Header.TLabel').pack(side='left', padx=(12, 0))
             self.settings_btn = self.button(header, 'settings', self.open_settings, style='Header.TButton')
             self.settings_btn.pack(side='right')
+            # Shown only when a verified program update is waiting.
+            self.update_btn = ttk.Button(header, command=self.install_update, style='Update.TButton')
             source = ttk.Frame(root, padding=(16, 6))
             source.pack(fill='x')
             row = ttk.Frame(source)
@@ -246,6 +253,14 @@ def run_gui(test_callback=None):
             self.chapters_check = self.check(subtitle_tab, 'chapters', self.chapters)
             self.chapters_check.grid(row=1, column=0, columnspan=4, sticky='w')
             self.label(subtitle_tab, 'subtitle_hint', style='Muted.TLabel', wraplength=950).grid(row=2, column=0, columnspan=4, sticky='w', pady=(4, 0))
+            local_row = ttk.Frame(subtitle_tab, style='Panel.TFrame')
+            local_row.grid(row=3, column=0, columnspan=6, sticky='w', pady=(10, 0))
+            self.label(local_row, 'local_subs', font=('Segoe UI', 9, 'bold')).pack(side='left', padx=(0, 10))
+            self.local_subs_btn = self.button(local_row, 'local_subs_add', self.add_local_subtitles, style='Toolbar.TButton')
+            self.local_subs_btn.pack(side='left')
+            self.local_subs_clear_btn = self.button(local_row, 'local_subs_clear', self.clear_local_subtitles, style='Toolbar.TButton')
+            self.local_subs_clear_btn.pack(side='left', padx=(6, 0))
+            self.label(subtitle_tab, 'local_subs_hint', style='Muted.TLabel', wraplength=950).grid(row=4, column=0, columnspan=6, sticky='w', pady=(4, 0))
             self.video_widgets = [self.codec_choice.box, self.fps_choice.box, self.subtitle_check, self.chapters_check, self.mute_check]
 
             # Footer, then HandBrake's always-visible destination bar above it.
@@ -359,6 +374,12 @@ def run_gui(test_callback=None):
             if not test_callback and self.persistence_enabled:
                 for _ in range(2):
                     threading.Thread(target=self.thumbnail_worker, daemon=True, name='Cover-preview').start()
+                updates.clean_finished_updates(APP_DIR, VERSION)
+                ready = updates.ready_update(APP_DIR, VERSION)
+                if ready:
+                    self.show_update(*ready)
+                if self.auto_update.get():
+                    self.check_updates()
             self.url_entry.focus_set()
             if test_callback:
                 root.withdraw()
@@ -515,7 +536,8 @@ def run_gui(test_callback=None):
             enable(self.chapters_check, not audio)
             enable(self.sub_langs_entry, not audio and self.subtitles.get())
             enable(self.auto_subs_check, not audio and self.subtitles.get())
-            for widget in (self.trim_start_entry, self.trim_end_entry, self.output_entry, self.choose_btn, self.preset_save_btn):
+            for widget in (self.trim_start_entry, self.trim_end_entry, self.output_entry, self.choose_btn, self.preset_save_btn,
+                           self.local_subs_btn, self.local_subs_clear_btn):
                 enable(widget, True)
             enable(self.preset_delete_btn, self.preset_id.get().startswith('user:'))
 
@@ -614,6 +636,8 @@ def run_gui(test_callback=None):
             s.configure('Brand.TLabel', background='#102B3B', foreground='#59DEC3')
             s.configure('Header.TButton', background='#23495D', foreground='white')
             s.map('Header.TButton', background=[('active', '#315E72')], foreground=[('active', 'white')])
+            s.configure('Update.TButton', background='#F59E0B', foreground='#1F1300', font=(font, 9, 'bold'), padding=(10, 6))
+            s.map('Update.TButton', background=[('active', '#FBBF24')])
             s.configure('Accent.TButton', background='#D8F4ED' if not dark else '#214D4A', foreground=fg)
             s.configure('TNotebook', background=bg, borderwidth=0, bordercolor=border, lightcolor=border, darkcolor=border, tabmargins=(0, 0, 0, 0))
             s.configure('TNotebook.Tab', padding=(14, 7), background=border, foreground=fg, bordercolor=border, lightcolor=border, darkcolor=border)
@@ -717,6 +741,16 @@ def run_gui(test_callback=None):
             self.dark_mode_btn = ttk.Radiobutton(modes, text=self.t('dark'), value='dark', variable=theme, command=preview, style='Mode.TRadiobutton')
             self.light_mode_btn.pack(side='left', fill='x', expand=True, padx=(0, 6))
             self.dark_mode_btn.pack(side='left', fill='x', expand=True)
+            auto_update = tk.BooleanVar(value=self.auto_update.get())
+            ttk.Checkbutton(appearance, text=self.t('auto_update'), variable=auto_update).pack(anchor='w', pady=(18, 0))
+            ttk.Label(appearance, text=self.t('auto_update_hint'), style='Muted.TLabel', wraplength=430).pack(anchor='w', pady=(4, 6))
+            version_row = ttk.Frame(appearance, style='Panel.TFrame')
+            version_row.pack(fill='x')
+            self.versions_label = ttk.Label(version_row, style='Panel.TLabel', text=self.t(
+                'versions', app=VERSION, ytdlp=updates.current_ytdlp_version(APP_DIR) or '—'))
+            self.versions_label.pack(side='left')
+            self.check_now_btn = ttk.Button(version_row, text=self.t('check_now'), command=lambda: self.check_updates(force=True, manual=True))
+            self.check_now_btn.pack(side='right')
             ttk.Label(network, text=self.t('engine'), style='Panel.TLabel').pack(anchor='w')
             self.engine_box = ttk.Combobox(network, values=[self.t('engine_default'), 'aria2'], state='readonly')
             self.engine_box.current(0 if self.engine.get() == 'curl_cffi' else 1)
@@ -770,6 +804,7 @@ def run_gui(test_callback=None):
                 self.speed_mode.set(SPEED_MODES[self.speed_box.current()])
                 self.scope.set(['Yalnızca Videolar sekmesi', 'Videolar + Shorts + yayın kayıtları'][self.scope_box.current()])
                 self.clipboard_watch.set(watch.get())
+                self.auto_update.set(auto_update.get())
                 self.actual_folder = None
                 self.save_settings()
                 self.refresh_language()
@@ -916,6 +951,9 @@ def run_gui(test_callback=None):
                 except (KeyError, ValueError):
                     pass
             menu.add_command(label=self.t('open_source'), command=open_source)
+            menu.add_command(label=self.t('local_subs_add'), command=lambda: self.add_local_subtitles([video_id]))
+            if self.entries[video_id].get('local_subs'):
+                menu.add_command(label=self.t('local_subs_clear'), command=lambda: self.clear_local_subtitles([video_id]))
             menu.add_separator()
             def remove():
                 self.selected_ids = {video_id}
@@ -932,7 +970,8 @@ def run_gui(test_callback=None):
                              **self.current_profile(), 'organize': self.organize.get(), 'name_pattern': self.name_pattern.get(),
                              'preset': self.preset_id.get(), 'user_presets': self.user_presets,
                              'scope': self.scope.get(), 'speed': self.speed_mode.get(), 'engine': self.engine.get(),
-                             'clipboard_watch': self.clipboard_watch.get(), 'language': self.language, 'theme': self.theme}
+                             'clipboard_watch': self.clipboard_watch.get(), 'auto_update': self.auto_update.get(),
+                             'language': self.language, 'theme': self.theme}
             if not self.persistence_enabled:
                 return
             self.config_file.write_text(json.dumps(self.settings, ensure_ascii=False, indent=2), encoding='utf-8')
@@ -1266,7 +1305,11 @@ def run_gui(test_callback=None):
         def render_state(self, video_id):
             if self.table.exists(video_id):
                 state, percent = self.states.get(video_id, ('waiting', 0))
-                self.table.set(video_id, 'state', self.t('processing_percent' if state == 'processing' and percent else state, percent=f'{percent:.0f}'))
+                text = self.t('processing_percent' if state == 'processing' and percent else state, percent=f'{percent:.0f}')
+                subtitles = len(self.entries.get(video_id, {}).get('local_subs') or [])
+                if subtitles:
+                    text += '  ·  ' + self.t('local_subs_count', n=subtitles)
+                self.table.set(video_id, 'state', text)
                 if state == 'failed':
                     self.table.item(video_id, tags=('error',))
                 else:
@@ -1317,6 +1360,12 @@ def run_gui(test_callback=None):
                     self.status.set(self.t('queue_pause'))
                 elif event.get('code') == 'no_subtitles':
                     self.detail.set(self.t('no_subtitles'))
+                elif event.get('code') == 'local_subs':
+                    self.status.set(self.t('local_subs_adding'))
+                elif event.get('code') == 'local_subs_failed':
+                    self.detail.set(self.t('local_subs_failed', error=event.get('error', '')))
+                elif event.get('code') == 'local_subs_audio':
+                    self.detail.set(self.t('local_subs_audio'))
                 elif 'birleştir' in text or 'Ses hazırlan' in text:
                     self.status.set(self.t('processing'))
                     self.set_state(self.current_id, 'processing')
@@ -1353,6 +1402,8 @@ def run_gui(test_callback=None):
                 state = {'Tamamlandı': 'completed', 'Zaten indirildi': 'skipped', 'Hata': 'failed'}[event['state']]
                 if event.get('filepath') and event['id'] in self.entries:
                     self.entries[event['id']]['filepath'] = event['filepath']
+                if event.get('local_subs_added') and event['id'] in self.entries:
+                    self.entries[event['id']].pop('local_subs', None)
                 self.set_state(event['id'], state, 100 if state in ('completed', 'skipped') else 0)
                 if event.get('error'):
                     self.last_error_hint = self.t('error_' + event.get('error_code', 'network'))
@@ -1370,6 +1421,7 @@ def run_gui(test_callback=None):
 
         def poll(self):
             self.poll_install()
+            self.poll_updates()
             self.poll_previews()
             self.poll_clipboard()
             if self.events_file and self.events_file.exists():
@@ -1436,9 +1488,161 @@ def run_gui(test_callback=None):
                 self.save_queue()
             except OSError:
                 pass
+            if self.update_ready and getattr(sys, 'frozen', False):
+                try:
+                    updates.apply_app_update(self.update_ready[1], restart=False)
+                except OSError:
+                    pass
             self.root.destroy()
             for _ in range(2):
                 self.thumbnail_jobs.put(None)
+
+        # ---- Updates --------------------------------------------------------------------
+
+        def check_updates(self, force=False, manual=False):
+            if self.updating:
+                return
+            self.updating = True
+            if manual:
+                self.detail.set(self.t('update_checking'))
+
+            def worker():
+                found = False
+                try:
+                    if not updates.due(APP_DIR, force):
+                        return
+                    try:
+                        version = updates.update_ytdlp(APP_DIR)
+                        if version:
+                            found = True
+                            self.update_events.put(('ytdlp', version))
+                    except Exception as error:
+                        if manual:
+                            self.update_events.put(('failed', str(error)))
+                    release = updates.latest_app_release(VERSION)
+                    if release:
+                        found = True
+                        if getattr(sys, 'frozen', False):
+                            path = updates.download_app_update(APP_DIR, release, lambda percent: self.update_events.put(
+                                ('progress', release['version'], percent)))
+                            self.update_events.put(('ready', release, path))
+                        else:
+                            self.update_events.put(('source', release['version']))
+                    if manual and not found:
+                        self.update_events.put(('none',))
+                except Exception as error:
+                    if manual:
+                        self.update_events.put(('failed', str(error)))
+                finally:
+                    self.update_events.put(('finished',))
+            threading.Thread(target=worker, daemon=True, name='Updates').start()
+
+        def poll_updates(self):
+            while not self.update_events.empty():
+                event = self.update_events.get()
+                busy = bool(self.process)
+                if event[0] == 'finished':
+                    self.updating = False
+                elif event[0] == 'ytdlp' and not busy:
+                    self.detail.set(self.t('ytdlp_updated', version=event[1]))
+                elif event[0] == 'progress' and not busy and int(event[2]) % 10 == 0:
+                    self.detail.set(self.t('update_downloading', version=event[1], percent=f'{event[2]:.0f}'))
+                elif event[0] == 'ready':
+                    self.show_update(event[1], event[2])
+                elif event[0] == 'source' and not busy:
+                    self.detail.set(self.t('update_source', version=event[1]))
+                elif event[0] == 'none' and not busy:
+                    self.detail.set(self.t('update_none'))
+                elif event[0] == 'failed' and not busy:
+                    self.detail.set(self.t('update_failed', error=event[1][:160]))
+                elif event[0] == 'subs_done':
+                    title = self.entries.get(event[1], {}).get('title', '')
+                    self.status.set(self.t('local_subs_embedded', n=event[2], title=title))
+                elif event[0] == 'subs_failed':
+                    self.status.set(self.t('error'))
+                    self.detail.set(self.t('local_subs_failed', error=event[2][:200]))
+                if getattr(self, 'versions_label', None) and self.versions_label.winfo_exists():
+                    self.versions_label.configure(text=self.t('versions', app=VERSION, ytdlp=updates.current_ytdlp_version(APP_DIR) or '—'))
+
+        def show_update(self, info, path):
+            self.update_ready = (info, path)
+            self.update_btn.configure(text=self.t('update_install', version=info['version']))
+            if not self.update_btn.winfo_ismapped():
+                self.update_btn.pack(side='right', padx=(0, 8))
+            if not self.process:
+                self.detail.set(self.t('update_ready', version=info['version']))
+
+        def install_update(self):
+            if not self.update_ready:
+                return
+            if self.process or self.installing:
+                messagebox.showinfo(self.t('update_install', version=self.update_ready[0]['version']), self.t('update_busy'), parent=self.root)
+                return
+            try:
+                self.save_settings()
+                self.save_queue()
+                updates.apply_app_update(self.update_ready[1], restart=True)
+            except (OSError, RuntimeError) as error:
+                messagebox.showerror(self.t('error'), self.t('update_failed', error=error), parent=self.root)
+                return
+            self.update_ready = None
+            self.root.destroy()
+            for _ in range(2):
+                self.thumbnail_jobs.put(None)
+
+        # ---- Local subtitle files ---------------------------------------------------------
+
+        def target_items(self, items=None):
+            if items:
+                return [i for i in items if i in self.entries]
+            highlighted = [i for i in self.table.selection() if i in self.entries]
+            return highlighted or [i for i in self.entries if i in self.selected_ids]
+
+        def add_local_subtitles(self, items=None, files=None):
+            from media_processing import SUBTITLE_EXTENSIONS, VIDEO_EXTENSIONS, subtitle_language
+            items = self.target_items(items)
+            if not items:
+                messagebox.showinfo(self.t('local_subs'), self.t('local_subs_need_item'), parent=self.root)
+                return
+            if files is None:
+                files = filedialog.askopenfilenames(parent=self.root, title=self.t('local_subs_add'), filetypes=[
+                    (self.t('subtitle_files'), ' '.join('*' + ext for ext in SUBTITLE_EXTENSIONS))])
+            files = [str(Path(f)) for f in files or () if Path(f).suffix.lower() in SUBTITLE_EXTENSIONS]
+            if not files:
+                return
+            fallback = self.current_profile()['sub_langs'].split(',')[0]
+            subtitles = [{'path': f, 'lang': subtitle_language(f, fallback)} for f in files]
+            immediate = []
+            for video_id in items:
+                entry = self.entries[video_id]
+                path = entry.get('filepath')
+                if self.states.get(video_id, ('waiting', 0))[0] in ('completed', 'skipped') and path and Path(path).is_file():
+                    if Path(path).suffix.lower() not in VIDEO_EXTENSIONS:
+                        self.detail.set(self.t('local_subs_audio'))
+                        continue
+                    immediate.append((video_id, path))
+                else:
+                    entry['local_subs'] = (entry.get('local_subs') or []) + subtitles
+                    self.render_state(video_id)
+                    self.detail.set(self.t('local_subs_queued', n=len(entry['local_subs'])))
+            self.save_queue()
+            if immediate:
+                self.status.set(self.t('local_subs_adding'))
+                def worker():
+                    from media_processing import embed_subtitles
+                    for video_id, path in immediate:
+                        try:
+                            added = embed_subtitles(ffmpeg_path(), path, subtitles, APP_DIR / 'veri' / 'altyazi-gecici')
+                            self.update_events.put(('subs_done', video_id, added))
+                        except Exception as error:
+                            self.update_events.put(('subs_failed', video_id, str(error)))
+                threading.Thread(target=worker, daemon=True, name='Local-subtitles').start()
+
+        def clear_local_subtitles(self, items=None):
+            for video_id in self.target_items(items):
+                if self.entries[video_id].pop('local_subs', None):
+                    self.render_state(video_id)
+            self.save_queue()
 
     root = tk.Tk()
     App(root)

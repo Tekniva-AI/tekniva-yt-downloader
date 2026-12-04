@@ -1,4 +1,16 @@
-TEKNIVA YT DOWNLOADER — beta 0.2.0
+TEKNIVA YT DOWNLOADER — beta 0.3.0
+
+YENİ — beta 0.3.0
+OTOMATİK GÜNCELLEME: Program açılışta yt-dlp'nin en yeni nightly sürümünü ve
+yeni Tekniva sürümünü denetler. yt-dlp doğrulanıp kendiliğinden kullanılır.
+Yeni program sürümü indirildiğinde üstte turuncu "Güncellemeyi yükle" düğmesi
+çıkar; basmazsanız program kapanırken yüklenir. Ayarlar / Dil ve görünüm:
+açma-kapama, sürüm bilgisi, "Şimdi denetle".
+YEREL ALTYAZI: Kuyrukta videoya tıklayın, Altyazı ve bölümler sekmesinde
+"Seçili içeriğe altyazı ekle..." (veya sağ tık) ile SRT/VTT/ASS dosyası seçin.
+Tamamlanmış videoya hemen, bekleyen videoya indirme sonunda eklenir. Dil dosya
+adından anlaşılır: Film.tr.srt. Türkçe karakterler korunur.
+
 
 YENİ ÖZELLİKLER — beta 0.2.0 (büyük güncelleme)
 Arayüz HandBrake düzenine geçti: üstte Ön ayar listesi, ortada Özet / Video /

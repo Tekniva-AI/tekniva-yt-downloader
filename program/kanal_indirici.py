@@ -16,6 +16,16 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs
 
 APP_DIR = Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).resolve().parent
+import updates
+if __name__ == '__main__' and len(sys.argv) >= 3 and sys.argv[1] == '--finish-update':
+    # The new EXE replaces the old one; nothing else may start in this mode.
+    updates.finish_update(sys.argv[2:])
+    sys.exit(0)
+if __name__ == '__main__' and len(sys.argv) >= 3 and sys.argv[1] == '--verify-ytdlp':
+    print(updates.verify_ytdlp_archive(sys.argv[2]))
+    sys.exit(0)
+# Must run before the first `import yt_dlp` (transfer imports it).
+updates.activate_ytdlp(APP_DIR)
 from dependencies import node_path, node_runtime_options, install_node, ffmpeg_path
 from transfer import create_downloader
 from profiles import (VIDEO_QUALITIES, AUDIO_QUALITIES, LOUDNORM, clean_profile, is_audio, trim_range,
@@ -24,6 +34,9 @@ PROJECT = APP_DIR.parent
 NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 AUDIO_CODECS = {'MP3': 'mp3', 'M4A': 'm4a', 'OPUS': 'opus', 'FLAC': 'flac', 'WAV': 'wav'}
 AUDIO_SELECTORS = {'M4A': 'bestaudio[ext=m4a]/bestaudio/best', 'OPUS': 'bestaudio[acodec=opus]/bestaudio/best'}
+# A newer yt-dlp may need newer challenge-solver scripts than the bundled
+# yt-dlp-ejs package; allow yt-dlp to fetch its matching official copy.
+REMOTE_COMPONENTS = ['ejs:github']
 SPEED_MODES = ['Otomatik (önerilen)', 'Hızlı (8 bağlantı)', 'Dengeli (4 bağlantı)', 'Uyumlu (1 bağlantı)']
 
 
@@ -142,6 +155,8 @@ def get_entries(job, logger):
                 entries.append({'id': video_id, 'title': item.get('title') or video_id,
                                 'duration': item.get('duration'), 'channel': item.get('channel') or job.get('channel_title') or 'Kanal',
                                 'artist': item.get('artist'), 'playlist_title': item.get('playlist_title'),
+                                'local_subs': [{'path': str(sub['path']), 'lang': str(sub.get('lang') or '')}
+                                               for sub in item.get('local_subs') or [] if isinstance(sub, dict) and sub.get('path')],
                                 'url': f'https://{host}/watch?v=' + video_id})
         return entries, job.get('channel_title') or 'Videolar', 0
     source_type, base = normalize_source(job['url'])
@@ -149,7 +164,7 @@ def get_entries(job, logger):
     channel_title, skipped_live = '', 0
     with create_downloader({'extract_flat': 'in_playlist', 'skip_download': True, 'noplaylist': source_type != 'playlist',
                           'cachedir': str(APP_DIR / 'veri' / 'cache'),
-                          'logger': logger, 'socket_timeout': 25, 'js_runtimes': node_runtime_options(APP_DIR)}) as ydl:
+                          'logger': logger, 'socket_timeout': 25, 'js_runtimes': node_runtime_options(APP_DIR), 'remote_components': REMOTE_COMPONENTS}) as ydl:
         urls = [base] if source_type != 'channel' else [base + '/' + tab for tab in (['videos', 'shorts', 'streams'] if job['all_tabs'] else ['videos'])]
         for url in urls:
             try:
@@ -194,6 +209,7 @@ def make_options(job, folder, logger, hooks):
     options = {
         'ffmpeg_location': ffmpeg_path(),
         'js_runtimes': node_runtime_options(APP_DIR),
+        'remote_components': REMOTE_COMPONENTS,
         'cachedir': str(APP_DIR / 'veri' / 'cache'),
         'outtmpl': str(folder / '%(title).180B.%(ext)s'),
         'windowsfilenames': True,
@@ -531,7 +547,7 @@ def run_worker(job_path):
                 # Flat channel/playlist listings may omit music metadata.
                 with create_downloader({'skip_download': True, 'noplaylist': True, 'logger': logger,
                                       'cachedir': str(APP_DIR / 'veri' / 'cache'),
-                                      'socket_timeout': 25, 'js_runtimes': node_runtime_options(APP_DIR)}) as resolver:
+                                      'socket_timeout': 25, 'js_runtimes': node_runtime_options(APP_DIR), 'remote_components': REMOTE_COMPONENTS}) as resolver:
                     try:
                         details = resolver.extract_info(entry['url'], download=False) or {}
                         entry['artist'] = details.get('artist') or ', '.join(details.get('artists') or [])
@@ -553,7 +569,9 @@ def run_worker(job_path):
             name_entry = file_name_entry(job, entry)
             if entry['id'] in archived_ids and archived_file_exists(folder, name_entry, names, job['format']):
                 skipped += 1
-                emit('item', id=entry['id'], state='Zaten indirildi', filepath=str(folder / (names.get(name_entry['id'], entry['title']) + '.' + job['format'].lower())))
+                existing = folder / (names.get(name_entry['id'], entry['title']) + '.' + job['format'].lower())
+                added = add_local_subtitles(entry, existing, emit, logger)
+                emit('item', id=entry['id'], state='Zaten indirildi', filepath=str(existing), local_subs_added=added)
             else:
                 try:
                     if queue_downloads:
@@ -579,7 +597,9 @@ def run_worker(job_path):
                     if not result:
                         raise yt_dlp.utils.DownloadError('Video indirilemedi; ayrıntılar kayıt dosyasında.')
                     completed += 1
-                    emit('item', id=entry['id'], state='Tamamlandı', filepath=str(folder / (stem + '.' + job['format'].lower())))
+                    final = folder / (stem + '.' + job['format'].lower())
+                    added = add_local_subtitles(entry, final, emit, logger)
+                    emit('item', id=entry['id'], state='Tamamlandı', filepath=str(final), local_subs_added=added)
                 except (yt_dlp.utils.DownloadError, OSError) as error:
                     failed += 1
                     emit('item', id=entry['id'], state='Hata', error=str(error), error_code=error_code(error))
@@ -598,6 +618,26 @@ def run_worker(job_path):
     finally:
         if processor:
             processor.close()
+
+
+def add_local_subtitles(entry, path, emit, logger):
+    """Embed the subtitle files the user attached to this queue item."""
+    from media_processing import VIDEO_EXTENSIONS, embed_subtitles
+    subtitles = [item for item in entry.get('local_subs') or [] if Path(str(item.get('path', ''))).is_file()]
+    if not subtitles:
+        return False
+    if Path(path).suffix.lower() not in VIDEO_EXTENSIONS:
+        emit('status', text='Yerel altyazılar yalnızca videolara eklenir.', code='local_subs_audio')
+        return False
+    try:
+        emit('status', text='Yerel altyazılar ekleniyor…', code='local_subs')
+        added = embed_subtitles(ffmpeg_path(), path, subtitles, APP_DIR / 'veri' / 'altyazi-gecici')
+        logger.debug(f'Embedded {added} local subtitle file(s) into {path}')
+        return True
+    except (OSError, ValueError, RuntimeError) as error:
+        logger.warning('Local subtitles could not be added: ' + str(error))
+        emit('status', text='Yerel altyazı eklenemedi: ' + str(error), code='local_subs_failed', error=str(error))
+        return False
 
 
 def run_gui(test_callback=None):
@@ -633,6 +673,7 @@ if __name__ == '__main__':
         runtime = node_path(APP_DIR)
         Path(sys.argv[2]).write_text(json.dumps({'ffmpeg': check.returncode == 0, 'node': bool(runtime), 'node_path': runtime,
                                                 'aria2': bool(aria2_path()), 'yt_dlp': yt_dlp.version.__version__,
+                                                'yt_dlp_updated': updates.ACTIVE,
                                                 'ejs_ready': bool(yt_dlp_ejs.yt.solver.core() and yt_dlp_ejs.yt.solver.lib()),
                                                 'tls_bundle': Path(certifi.where()).is_file(),
                                                 'curl_cffi': curl_ready, 'curl_cffi_version': curl_cffi.__version__,

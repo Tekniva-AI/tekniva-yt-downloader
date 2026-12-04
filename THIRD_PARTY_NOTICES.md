@@ -6,7 +6,7 @@ Tekniva YT Downloader source: Copyright © 2026 Tekniva, GPL-3.0-or-later. Bundl
 |---|---|---|---|
 | Python | Build host 3.13 | PSF and included notices | https://www.python.org/downloads/source/ |
 | Tcl/Tk | Python Windows runtime | Tcl/Tk BSD-style terms | https://www.tcl-lang.org/software/tcltk/download.html |
-| yt-dlp | nightly 2026.10.10.233141.dev0 | Unlicense | https://github.com/yt-dlp/yt-dlp/tree/897341241f2bfb2439fe0367f4c7c9ccd29a3828 |
+| yt-dlp | newest nightly at build time; the app updates it to the newest nightly at runtime | Unlicense | https://github.com/yt-dlp/yt-dlp-nightly-builds/releases |
 | yt-dlp-ejs | 0.8.0 | Unlicense, MIT, ISC | https://github.com/yt-dlp/ejs/tree/0.8.0 |
 | imageio-ffmpeg Python wrapper | 0.6.0 | BSD-2-Clause | https://github.com/imageio/imageio-ffmpeg/tree/v0.6.0 |
 | FFmpeg executable | 7.1 essentials, gyan.dev | GPL-3.0-or-later (GPL/version3 build) | https://www.gyan.dev/ffmpeg/builds/ ; https://github.com/FFmpeg/FFmpeg/tree/n7.1 |
