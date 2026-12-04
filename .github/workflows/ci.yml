@@ -23,6 +23,7 @@ jobs:
       - run: python program/bootstrap_tools.py
       - run: python program/test_program.py
       - run: python program/test_profiles.py
+      - run: python program/test_updates.py
       - run: python program/test_dependencies.py
       - run: python -m unittest discover -s program -p test_performance.py -v
       - run: python -m unittest discover -s program -p test_transfer.py -v

@@ -2,10 +2,39 @@ name: Build Windows release
 on:
   push:
     tags: ['v*-beta']
+    # A version bump on main is released automatically (no manual tagging).
+    branches: [main]
+    paths: ['program/translations.py']
 permissions:
   contents: read
 jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      build: ${{ steps.version.outputs.build }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          TAG="v$(sed -n "s/^VERSION = 'beta \(.*\)'$/\1/p" program/translations.py)-beta"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "$TAG" ]; then
+            echo "Tag $GITHUB_REF_NAME does not match $TAG" >&2; exit 1
+          fi
+          # Skip when this version is already published (e.g. a docs-only change).
+          if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null)" = false ]; then
+            echo "build=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+          fi
   build:
+    needs: plan
+    if: needs.plan.outputs.build == 'true'
     runs-on: windows-latest
     timeout-minutes: 25
     steps:
@@ -17,17 +46,15 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
-      - name: Verify tag matches the source version
-        shell: python
-        run: |
-          import os, sys
-          sys.path.insert(0, 'program')
-          from translations import VERSION
-          assert os.environ['GITHUB_REF_NAME'] == 'v' + VERSION.removeprefix('beta ') + '-beta'
       - run: python -m pip install -r requirements-dev.txt
+      - name: Bundle the newest yt-dlp nightly
+        run: |
+          python -m pip install -U --pre yt-dlp yt-dlp-ejs
+          python -c "import yt_dlp, yt_dlp_ejs; print('yt-dlp', yt_dlp.version.__version__, 'ejs', yt_dlp_ejs.version)"
       - run: python program/bootstrap_tools.py
       - run: python program/test_program.py
       - run: python program/test_profiles.py
+      - run: python program/test_updates.py
       - run: python program/test_dependencies.py
       - run: python -m unittest discover -s program -p test_performance.py -v
       - run: python -m unittest discover -s program -p test_transfer.py -v
@@ -49,8 +76,8 @@ jobs:
           name: windows-release
           path: release/**
           if-no-files-found: error
-  draft:
-    needs: build
+  publish:
+    needs: [plan, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,20 +87,22 @@ jobs:
         with:
           name: windows-release
           path: assets
-      - name: Create a reviewable draft prerelease
+      - name: Publish the prerelease (installed programs update from it)
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ needs.plan.outputs.tag }}
         shell: bash
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             if [ -f "docs/releases/$TAG.md" ]; then
-              gh release create "$TAG" --draft --prerelease --title "Tekniva YT Downloader $TAG" --notes-file "docs/releases/$TAG.md"
+              gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title "Tekniva YT Downloader $TAG" --notes-file "docs/releases/$TAG.md"
             else
-              gh release create "$TAG" --draft --prerelease --title "Tekniva YT Downloader $TAG" --generate-notes
+              gh release create "$TAG" --draft --prerelease --target "$GITHUB_SHA" --title "Tekniva YT Downloader $TAG" --generate-notes
             fi
           fi
           if [ "$(gh release view "$TAG" --json isDraft --jq .isDraft)" = true ]; then
             find assets -type f -print0 | xargs -0 gh release upload "$TAG" --clobber
+            # Assets first, then publish, so update checks never see a release without its EXE.
+            gh release edit "$TAG" --draft=false --prerelease
           fi

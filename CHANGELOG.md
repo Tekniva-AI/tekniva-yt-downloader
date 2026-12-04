@@ -2,6 +2,20 @@
 
 Yayımlanan kullanıcı güncellemelerinde sürüm numarası artırılır. Beta sürümleri GitHub'da prerelease olarak işaretlenir.
 
+## [0.3.0-beta](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.3.0-beta) — 2026-12-04
+
+### Eklendi
+
+- **yt-dlp her zaman en yeni nightly:** Program açılışta (en fazla 6 saatte bir) [yt-dlp-nightly-builds](https://github.com/yt-dlp/yt-dlp-nightly-builds/releases) son sürümünü denetler, `yt-dlp` dosyasını indirir, SHA2-256SUMS ve deneme içe aktarmasıyla doğrular, sonraki indirmelerden itibaren paketteki sürümün yerine kullanır. Doğrulanamayan veya bozulan dosya hiç kullanılmaz.
+- Yeni yt-dlp'nin gerektirdiği güncel YouTube çözücü betikleri (EJS) gerekirse resmi GitHub kaynağından alınır.
+- **Program kendini günceller:** Yeni Tekniva sürümü yayımlandığında EXE arka planda indirilir, SHA256SUMS.txt ile doğrulanır; üstteki “Güncellemeyi yükle” düğmesi veya programı kapatmak sürümü yükler. Ayarlar → Dil ve görünüm: otomatik güncelleme anahtarı, sürüm bilgisi ve “Şimdi denetle”.
+- **Yerel altyazı dosyaları:** SRT, VTT, ASS/SSA dosyaları kuyruktaki videoya eklenir (Altyazı sekmesi veya sağ tık). İndirilmemiş içerikte indirme sonunda, tamamlanmış dosyada hemen; video yeniden kodlanmaz. Dil dosya adından anlaşılır (film.tr.srt), Windows-1254 Türkçe SRT'ler doğru karakterlerle eklenir.
+- 9 yeni test: yt-dlp indirme/doğrulama/etkinleştirme, bozuk dosya reddi, program güncellemesi ve EXE değişimi, yerel altyazının MP4/MKV'ye eklenmesi, kodlama, worker ve arayüz.
+
+### Değiştirildi
+
+- Sürüm numarası `main` dalında artırıldığında GitHub Actions Windows EXE'sini derler ve release'i otomatik yayımlar; elle etiket gerekmez. Derlemeye en yeni yt-dlp nightly ve yt-dlp-ejs alınır.
+
 ## [0.2.0-beta](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.2.0-beta) — 2026-12-04
 
 Büyük güncelleme: HandBrake tarzı çıktı ayarları ve yeni arayüz.

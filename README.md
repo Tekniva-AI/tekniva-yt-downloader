@@ -1,15 +1,21 @@
 # Tekniva YT Downloader
 
-[![Version](https://img.shields.io/badge/version-beta%200.2.0-blue)](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases)
+[![Version](https://img.shields.io/badge/version-beta%200.3.0-blue)](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases)
 [![Windows](https://img.shields.io/badge/platform-Windows%20x64-0078D4)](#kurulum)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-green)](LICENSE)
 [![Tests](https://github.com/Tekniva-AI/tekniva-yt-downloader/actions/workflows/ci.yml/badge.svg)](https://github.com/Tekniva-AI/tekniva-yt-downloader/actions/workflows/ci.yml)
 
 YouTube ve YouTube Music bağlantılarından seçtiğiniz videoları **MP4/MKV**, şarkıları **kapaklı MP3, M4A, OPUS, FLAC veya WAV** olarak indiren; [HandBrake](https://github.com/HandBrake/HandBrake) tarzı ön ayarlar, video kodeki, sessiz video, ses seviyesi eşitleme, altyazı, bölüm ve kesit ayarları sunan, yedi dil destekli açık kaynak Windows masaüstü uygulaması.
 
-**[Windows için indir →](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.2.0-beta)** · [Değişiklikler](CHANGELOG.md) · [Katkıda bulun](CONTRIBUTING.md) · [Topluluk](https://github.com/Tekniva-AI/tekniva-yt-downloader/discussions) · [Instagram](https://www.instagram.com/tekniva.com.tr/)
+**[Windows için indir →](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.3.0-beta)** · [Değişiklikler](CHANGELOG.md) · [Katkıda bulun](CONTRIBUTING.md) · [Topluluk](https://github.com/Tekniva-AI/tekniva-yt-downloader/discussions) · [Instagram](https://www.instagram.com/tekniva.com.tr/)
 
-## beta 0.2.0'da neler yeni?
+## beta 0.3.0'da neler yeni?
+
+- **yt-dlp her zaman en yeni sürüm:** Program açılışta [yt-dlp nightly](https://github.com/yt-dlp/yt-dlp-nightly-builds/releases) son sürümünü denetler, indirir, doğrular ve kendiliğinden kullanır. YouTube değiştiğinde yeni program indirmeniz gerekmez.
+- **Otomatik program güncellemesi:** Yeni Tekniva sürümü yayımlandığında arka planda indirilir; üstteki **Güncellemeyi yükle** düğmesiyle veya programı kapattığınızda yüklenir.
+- **Yerel altyazı dosyaları:** Bilgisayarınızdaki SRT/VTT/ASS dosyalarını kuyruktaki videoya ekleyin; video yeniden kodlanmadan altyazı izi olarak gömülür.
+
+## beta 0.2.0 ile gelenler
 
 Bu büyük güncellemede arayüz baştan düzenlendi. Çıktı ayarları HandBrake'teki gibi **ön ayar + sekmeler** düzeninde; dosyaların kaydedileceği yer de pencerenin altında her zaman görünür.
 
@@ -61,6 +67,8 @@ Görseller beta 0.2.0 arayüzünü gösterir. Listelerdeki içerikler tanıtım 
 - **Ses seviyesi eşitleme** (EBU R128, −14 LUFS) video ve ses dosyalarında.
 - Ses: **MP3** 128/192/320 kbps, **M4A** ve **OPUS** özgün akış kopyası, **FLAC** ve **WAV**. JPEG ön kapak ve başlık/sanatçı etiketleri (WAV hariç).
 - Altyazıları videoya gömme (dil listesi, otomatik altyazı seçeneği), bölüm işaretleri ve başlık bilgisi.
+- **Yerel altyazı dosyaları** (SRT, VTT, ASS/SSA): kuyruktaki videoya ekleme, tamamlanmış dosyaya anında gömme, dosya adından dil tanıma, Windows-1254 Türkçe karakter desteği.
+- **Otomatik güncelleme:** yt-dlp en yeni nightly sürüme, program yeni release'e kendiliğinden güncellenir (SHA-256 doğrulamalı, Ayarlar'dan kapatılabilir).
 - **Kesit indirme:** başlangıç/bitiş zamanı; dosya adına kesit eklenir, tam sürümle karışmaz.
 - **Her zaman görünen kayıt çubuğu:** kayıt yeri, klasör seçme/açma, *Türe göre (Video / Müzik)* klasörleme, *Sanatçı - Başlık* dosya adı.
 - Türkçe karakterlere duyarlı arama; başlık, süre, seçim ve duruma göre sıralama; bekleyen/tamamlanan/hatalı filtreleri.
@@ -74,7 +82,7 @@ Görseller beta 0.2.0 arayüzünü gösterir. Listelerdeki içerikler tanıtım 
 
 ## Kurulum
 
-1. [Release sayfasından](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.2.0-beta) `Tekniva-YT-Downloader-0.2.0-Windows-x64.zip` veya tek dosya `Tekniva-YT-Downloader-0.2.0-Windows-x64.exe` indirin.
+1. [Release sayfasından](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases/tag/v0.3.0-beta) `Tekniva-YT-Downloader-0.3.0-Windows-x64.zip` veya tek dosya `Tekniva-YT-Downloader-0.3.0-Windows-x64.exe` indirin.
 2. ZIP'i yazma izniniz olan bir klasöre çıkarın. Uygulamayı ZIP'in içinden çalıştırmayın.
 3. Node.js eksik veya eskiyse ilk listeleme/indirme işleminde uygulama kurulum onayı ister. **Evet** seçildiğinde resmi Node.js bileşeni otomatik indirilir, doğrulanır ve uygulama klasörüne eklenir. İşlem daha sonra kendiliğinden devam eder.
 4. `Tekniva YT Downloader.exe` dosyasını açın. Python, curl_cffi, FFmpeg (H.264/H.265/Opus/MP3/FLAC kodlayıcılarıyla) ve aria2 pakete dahildir.
@@ -83,12 +91,14 @@ Eksik Node.js için sistem kurulumu, PATH değişikliği veya yönetici izni ger
 
 0.1.x'ten geçiş: eski EXE'yi yenisiyle değiştirmeniz yeterlidir. `ayarlar.json`, kuyruk ve “zaten indirildi” kayıtları korunur; eski MP4/MP3 seçimleriniz “Video · En yüksek kalite” ve “Müzik · MP3” ön ayarlarına karşılık gelir.
 
+0.3.0'dan sonraki sürümler program içinden otomatik yüklenir; yeni EXE indirmeniz gerekmez.
+
 Hedef platform Windows 10/11, 64 bit. macOS/Linux paketleri şu anda yayımlanmıyor. Uygulama beta aşamasındadır ve Windows için kod imzası bulunmaz; SmartScreen uyarısında **Ek bilgi → Yine de çalıştır** seçilebilir.
 
 Release içinde taşınabilir ZIP, ayrı EXE ve `SHA256SUMS.txt` bulunur. Bütünlük kontrolü için PowerShell'de:
 
 ```powershell
-Get-FileHash .\Tekniva-YT-Downloader-0.2.0-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\Tekniva-YT-Downloader-0.3.0-Windows-x64.zip -Algorithm SHA256
 ```
 
 Çıkan değeri release içindeki `SHA256SUMS.txt` ile karşılaştırın.
@@ -145,7 +155,21 @@ MP3 320 kbps kaynak ses kalitesini artırmaz; daha düşük kaliteli kaynağı 3
 
 **Ayarlar → Bağlantı ve kuyruk → İndirme motoru** bölümünde `curl_cffi` varsayılandır; aria2 isteğe bağlıdır. **Aktarım modu** motor seçiminden bağımsızdır: Otomatik/Dengeli dört, Hızlı sekiz, Uyumlu tek bağlantı kullanır. Geçici aktarım hatasında yeni URL ile uyumlu yerleşik bağlantı denenir; gerektiğinde aynı çözünürlük ve kare hızını koruyan HLS akışı aranır. Kesit indirmelerinde aktarım FFmpeg ile yapılır. Toplu indirmede içerikler arasında Otomatik/Dengeli modda 5, Hızlı modda 2, Uyumlu modda 8 saniyelik kısa aralık bırakılır.
 
-YouTube desteği [resmi 2026.10.10 nightly derlemesine](https://github.com/yt-dlp/yt-dlp-nightly-builds/releases/tag/2026.10.10.233141) sabitlendi. Certifi sertifika verisi pakete dahildir; TLS doğrulaması kapatılmaz.
+YouTube desteği [yt-dlp nightly derlemelerinin](https://github.com/yt-dlp/yt-dlp-nightly-builds/releases) **en yenisini** kullanır: pakete derleme anındaki son sürüm girer, program da açılışta daha yenisi varsa onu indirip kullanır. Certifi sertifika verisi pakete dahildir; TLS doğrulaması kapatılmaz.
+
+### Otomatik güncelleme
+
+- **yt-dlp:** Açılışta (en fazla 6 saatte bir) son nightly denetlenir. `yt-dlp` dosyası indirilir, `SHA2-256SUMS` ile karşılaştırılır ve ayrı bir süreçte denenir; ancak bundan sonra `veri/yt-dlp/` altından kullanılır. Bozuk veya değiştirilmiş dosya yok sayılır ve paketteki sürüme dönülür.
+- **Program:** GitHub'da yeni bir Tekniva sürümü yayımlandığında EXE arka planda indirilir ve `SHA256SUMS.txt` ile doğrulanır. Başlıktaki turuncu **Güncellemeyi yükle** düğmesi programı yeni sürümle yeniden başlatır; düğmeye basmazsanız program kapanırken yüklenir. İndirme sürerken yükleme yapılmaz. Ayarlar, kuyruk ve indirme kayıtları korunur.
+- **Ayarlar → Dil ve görünüm:** otomatik güncellemeyi kapatma, kullanılan program/yt-dlp sürümü ve **Şimdi denetle**.
+
+### Yerel altyazı dosyaları
+
+1. Kuyrukta videoya tıklayın (veya işaretleyin).
+2. **Altyazı ve bölümler** sekmesinde **Seçili içeriğe altyazı ekle…** düğmesine ya da satıra sağ tıklayıp aynı komuta basın.
+3. Bir veya daha fazla `.srt`, `.vtt`, `.ass`, `.ssa` dosyası seçin. Dil dosya adından anlaşılır (`Film.tr.srt`, `film_eng.srt`); anlaşılmazsa Diller alanındaki ilk dil kullanılır.
+
+Tamamlanmış videoya altyazı hemen eklenir; bekleyen videoya indirme bitince eklenir (Durum sütununda “1 yerel altyazı” görünür). Video ve ses yeniden kodlanmaz. MP4'te altyazı `mov_text`, MKV'de özgün biçim (ASS stilleriyle) olarak eklenir. Türkçe SRT dosyaları Windows-1254 kodlamasında olsa da karakterler doğru aktarılır. Ses dosyalarına (MP3 vb.) altyazı eklenmez.
 
 Hız bağlantınıza, YouTube/CDN'e, işlemcinize ve diskinize bağlıdır. Sınırsız hız veya erişim kısıtlarını aşma garantisi verilmez. Özel, silinmiş, bölgeye kapalı veya erişim gerektiren içerikler indirilemeyebilir.
 
@@ -171,6 +195,8 @@ Arayüz düzeninde [HandBrake](https://github.com/HandBrake/HandBrake)'in ön ay
 | Kesit hatası | Zamanı `1:30` veya `0:01:30` biçiminde yazın; bitiş başlangıçtan sonra olmalıdır. |
 | Node.js hazırlanamadı | İnternet bağlantısını ve uygulama klasörüne yazma iznini kontrol edip tekrar deneyin. Uygulamayı ZIP içinden açmayın. |
 | Kapak oynatıcıda görünmüyor | Oynatıcı eski bilgiyi önbelleğe almış olabilir. Kaynağın küçük resim sağlaması gerekir. WAV kapak desteklemez. |
+| Altyazı karakterleri bozuk | Dosya UTF-8 veya Windows-1254 olmalıdır; farklı kodlamadaysa UTF-8 olarak kaydedip yeniden ekleyin. |
+| Güncelleme gelmiyor | Ayarlar → Dil ve görünüm → **Şimdi denetle**. İnternet bağlantısını ve uygulama klasörüne yazma iznini kontrol edin. |
 | Daha önce indirilen dosya silindi | Aynı ayarlarla tekrar indirin; uygulama dosyanın gerçekten mevcut ve dolu olduğunu kontrol eder. |
 
 ## Kaynaktan çalıştırma
@@ -193,6 +219,7 @@ py -3.13 -m venv .venv
 ```powershell
 .\.venv\Scripts\python.exe program/test_program.py
 .\.venv\Scripts\python.exe program/test_profiles.py
+.\.venv\Scripts\python.exe program/test_updates.py
 .\.venv\Scripts\python.exe program/test_dependencies.py
 .\.venv\Scripts\python.exe -m unittest discover -s program -p test_performance.py -v
 .\.venv\Scripts\python.exe program/verify_theme.py
@@ -203,7 +230,7 @@ py -3.13 -m venv .venv
 
 Temel testler yerel HTTP sunucusu ve sentetik medya kullanır; YouTube'dan gerçek şarkı indirmez. Tema doğrulaması ve `--screenshots` görünür test pencereleri açar; ikincisi README görsellerini örnek kuyrukla yeniden üretir (kişisel dosya okumaz/yazmaz). `--rebuild` mevcut sürümü tekrar paketler; seçenek verilmezse patch sürümü artar. Sürümün tek kaynağı `program/translations.py` içindeki `VERSION` değeridir. Sürüm yayımlarken changelog ve README bağlantılarını da güncelleyin.
 
-Tag `v0.2.0-beta` biçimindedir. `release.yml` sürümü tag ile karşılaştırır, testleri çalıştırır ve temiz Windows ZIP/EXE/checksum dosyalarını **taslak release** olarak oluşturur. Maintainer test edip taslağı yayımlar. CI `main` push ve pull request'lerinde testleri çalıştırır.
+`program/translations.py` içindeki `VERSION` artırılıp `main`e gönderildiğinde GitHub Actions Windows EXE/ZIP'i derler, testleri çalıştırır ve release'i yayımlar; kurulu programlar bu release'i otomatik alır. `v0.3.0-beta` biçimindeki etiketle de derleme başlatılabilir. `release.yml` sürümü tag ile karşılaştırır, testleri çalıştırır ve temiz Windows ZIP/EXE/checksum dosyalarını **taslak release** olarak oluşturur. Maintainer test edip taslağı yayımlar. CI `main` push ve pull request'lerinde testleri çalıştırır.
 
 Gerçek dağıtım doğrulaması için paketlemeden sonra `python program/test_portable_release.py` çalıştırın. Bu isteğe bağlı test internetten resmi Node.js'i indirir; sistem Node.js/FFmpeg'i görünmez yapan izole klasörlerde EXE ve ZIP kurulumunu, EJS/sertifika kaynaklarını, yerel HTTP indirmesini ve gerçek kapaklı MP3/MP4 hazırlamasını denetler. Ses testi üretilmiş kısa bir örnekte yeni tek geçişi eski üç geçişli MP3 yolu ile karşılaştırır; sonuç tüm cihazlarda aynı hız artışını garanti etmez. Release iş akışı bu kontrolü otomatik çalıştırır.
 
@@ -216,9 +243,11 @@ program/
   media_processing.py Tek geçişli FFmpeg dönüştürme, kapak/etiket yazma
   tekniva_gui.py      Tkinter masaüstü arayüzü (ön ayar, sekmeler, kayıt çubuğu)
   screenshots.py      README ekran görüntüleri (örnek veriyle)
+  updates.py          yt-dlp nightly ve program güncellemeleri
   translations.py    Yedi dil ve sürüm
   test_program.py    Yerel medya ve arayüz testleri
   test_profiles.py   Ön ayar, kodek, sessiz video, eşitleme, altyazı, kesit testleri
+  test_updates.py    Otomatik güncelleme ve yerel altyazı testleri
   dependencies.py    Onaylı yerel Node.js kurulumu
   test_dependencies.py Kurulum, iptal ve doğrulama testleri
   bootstrap_tools.py Doğrulanmış aria2 hazırlığı
@@ -250,8 +279,10 @@ Copyright © 2026 Tekniva. Proje **GPL-3.0-or-later** lisansı ile paylaşılır
 - **Save bar:** destination folder, browse/open, *By type (Video / Music)* folders and *Artist - Title* file names. Optional channel/artist/playlist subfolders stay in Settings.
 - Built-in presets (1080p H.264, 720p H.265, muted video, archive MKV, MP3 320, normalized MP3, M4A, FLAC) and your own saved presets.
 
+Version 0.3.0 keeps yt-dlp on the **newest nightly automatically** (downloaded, SHA-256 checked and test-imported before use), updates the program itself from new GitHub releases (install button or on exit), and lets you attach **local subtitle files** (SRT/VTT/ASS) to queue items; they are embedded without re-encoding.
+
 Queues, Turkish-aware search, sortable lists, filters, clipboard paste, seven interface languages and light/dark themes remain. Download the portable Windows x64 ZIP or single EXE from [Releases](https://github.com/Tekniva-AI/tekniva-yt-downloader/releases), extract it to a writable directory and launch `Tekniva YT Downloader.exe`. Python, curl_cffi, FFmpeg and aria2 are bundled; a missing Node.js runtime is installed into the app folder after consent and checksum verification. Settings, queue and resume data from 0.1.x are kept.
 
-Source setup: Python 3.13, install `requirements-dev.txt`, run `program/bootstrap_tools.py`, then `program/kanal_indirici.py`. Tests: `python program/test_program.py` and `python program/test_profiles.py`. Build the current version: `python program/build_release.py --rebuild`, then `python program/package_release.py`.
+Source setup: Python 3.13, install `requirements-dev.txt`, run `program/bootstrap_tools.py`, then `program/kanal_indirici.py`. Tests: `python program/test_program.py`, `python program/test_profiles.py` and `python program/test_updates.py`. Bumping `VERSION` on `main` builds and publishes the release automatically. Build the current version: `python program/build_release.py --rebuild`, then `python program/package_release.py`.
 
 Contributions are welcome through forks and pull requests. Network availability and download speed depend on YouTube; access restrictions cannot be guaranteed away. Re-encoding time depends on your CPU. MP3/FLAC conversion cannot improve source fidelity. Licensed under GPL-3.0-or-later; bundled components retain their own licenses. HandBrake and MediaHuman inspired the interface only; no code from them is used.

@@ -2,6 +2,7 @@
 import base64
 import io
 import os
+import re
 import subprocess
 import threading
 import time
@@ -236,3 +237,101 @@ class ProcessingProgress:
         if self.thread:
             self.thread.join(timeout=1)
             self.thread = None
+
+
+# ---- Local subtitle files ------------------------------------------------------------
+
+SUBTITLE_EXTENSIONS = ('.srt', '.vtt', '.ass', '.ssa')
+VIDEO_EXTENSIONS = ('.mp4', '.mkv', '.m4v', '.mov', '.webm')
+# MP4/MKV players expect ISO 639-2 codes in the stream language tag.
+LANGUAGE_CODES = {'tr': 'tur', 'en': 'eng', 'de': 'ger', 'fr': 'fre', 'es': 'spa', 'ar': 'ara', 'hi': 'hin', 'ru': 'rus',
+                  'it': 'ita', 'pt': 'por', 'ja': 'jpn', 'ko': 'kor', 'zh': 'chi', 'nl': 'dut', 'pl': 'pol', 'az': 'aze',
+                  'fa': 'per', 'ku': 'kur', 'el': 'gre', 'bg': 'bul', 'ro': 'rum', 'uk': 'ukr', 'sv': 'swe', 'he': 'heb'}
+LANGUAGE_NAMES = {'tur': 'Türkçe', 'eng': 'English', 'ger': 'Deutsch', 'fre': 'Français', 'spa': 'Español',
+                  'ara': 'العربية', 'hin': 'हिन्दी'}
+
+
+def subtitle_language(path, fallback='tr'):
+    """Language from names like film.tr.srt, film_eng.srt or film-Turkish.srt."""
+    stem = Path(path).stem.casefold()
+    words = {'turkish': 'tr', 'turkce': 'tr', 'türkçe': 'tr', 'english': 'en', 'ingilizce': 'en', 'german': 'de',
+             'deutsch': 'de', 'french': 'fr', 'spanish': 'es', 'arabic': 'ar', 'hindi': 'hi'}
+    for token in reversed(re.split(r'[.\-_ \[\]()]+', stem)):
+        if token in words:
+            return words[token]
+        if token in LANGUAGE_CODES:
+            return token
+        if token in LANGUAGE_CODES.values():
+            return next(code for code, long in LANGUAGE_CODES.items() if long == token)
+    return fallback
+
+
+def subtitle_text(path):
+    """Subtitle text as UTF-8; Turkish SRT files are often Windows-1254."""
+    data = Path(path).read_bytes()
+    if len(data) > 20 * 1024**2:
+        raise ValueError('Subtitle file is too large')
+    for encoding in ('utf-8-sig', 'utf-16') if data[:2] in (b'\xff\xfe', b'\xfe\xff') else ('utf-8-sig', 'cp1254'):
+        try:
+            return data.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return data.decode('cp1254', 'replace')
+
+
+def subtitle_stream_count(ffmpeg, video):
+    result = subprocess.run([ffmpeg, '-hide_banner', '-nostdin', '-i', str(video)], capture_output=True, creationflags=NO_WINDOW)
+    return sum(1 for line in result.stderr.decode('utf-8', 'replace').splitlines() if 'Stream #0:' in line and 'Subtitle:' in line)
+
+
+def embed_subtitles(ffmpeg, video, subtitles, work_folder):
+    """Add local subtitle files to an MP4/MKV/WebM in one copy pass (no re-encode).
+
+    subtitles: [{'path': ..., 'lang': 'tr'}]. Returns the number of tracks added.
+    """
+    video = Path(video)
+    ext = video.suffix.lower()
+    if ext not in VIDEO_EXTENSIONS:
+        raise ValueError('Subtitles can only be added to video files')
+    if not video.is_file():
+        raise FileNotFoundError(str(video))
+    work_folder = Path(work_folder)
+    work_folder.mkdir(parents=True, exist_ok=True)
+    existing = subtitle_stream_count(ffmpeg, video)
+    inputs, maps, metadata, copies = [], [], [], []
+    for index, subtitle in enumerate(subtitles, start=1):
+        source = Path(subtitle['path'])
+        suffix = source.suffix.lower()
+        if suffix not in SUBTITLE_EXTENSIONS:
+            raise ValueError(f'Unsupported subtitle file: {source.name}')
+        copy = work_folder / f'{os.getpid()}-{index}{suffix}'
+        copy.write_text(subtitle_text(source), encoding='utf-8')
+        copies.append(copy)
+        inputs += ['-i', str(copy)]
+        maps += ['-map', f'{index}:0']
+        lang = LANGUAGE_CODES.get(str(subtitle.get('lang') or '').lower(), 'und')
+        number = existing + index - 1
+        metadata += [f'-metadata:s:s:{number}', f'language={lang}',
+                     f'-metadata:s:s:{number}', f'title={LANGUAGE_NAMES.get(lang, source.stem)}']
+    codec = {'.mkv': 'copy', '.webm': 'webvtt'}.get(ext, 'mov_text')
+    if ext == '.mkv':
+        # ASS keeps its styling in MKV; SRT/VTT stay text tracks.
+        codec = 'copy'
+    temporary = video.with_name(video.stem + '.tekniva-temp' + video.suffix)
+    command = [ffmpeg, '-y', '-hide_banner', '-nostdin', '-loglevel', 'error', '-i', str(video), *inputs,
+               '-map', '0:v?', '-map', '0:a?', '-map', '0:s?', *maps, '-map_metadata', '0', '-map_chapters', '0',
+               '-c', 'copy', '-c:s', codec, *metadata, str(temporary)]
+    try:
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE,
+                                creationflags=NO_WINDOW)
+        if result.returncode or not temporary.is_file() or not temporary.stat().st_size:
+            detail = result.stderr.decode('utf-8', 'replace').strip().splitlines()[-3:]
+            raise RuntimeError('FFmpeg could not add subtitles: ' + ' | '.join(detail))
+        os.replace(temporary, video)
+    finally:
+        for path in copies + [temporary]:
+            try:
+                path.unlink()
+            except OSError:
+                pass
+    return len(subtitles)
