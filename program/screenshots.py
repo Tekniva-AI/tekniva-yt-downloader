@@ -68,7 +68,11 @@ def capture_all(app, directory):
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     root = app.root
-    root.geometry('1180x800+20+20')
+    width = min(1180, root.winfo_screenwidth() - 40)
+    height = min(800, root.winfo_screenheight() - 80)
+    root.geometry(f'{width}x{height}+20+20')
+    # A neutral example path instead of the machine's real folder.
+    app.output.set('C:\\Users\\Tekniva\\Downloads\\Tekniva')
     root.lift()
     root.attributes('-topmost', True)
     fill(app)
