@@ -168,7 +168,9 @@ class ProfileTests(unittest.TestCase):
                     output = root / name
                     output.mkdir()
                     options = make_options({'format': 'MP4', 'quality': 'En yüksek', **job}, output, SilentLog(), HOOKS)
-                    with patch.object(yt_dlp.YoutubeDL, 'extract_info', side_effect=lambda *args, **kwargs: dict(info)):
+                    # Like Windows: the bundled FFmpeg is never on PATH.
+                    with patch.object(yt_dlp.YoutubeDL, 'extract_info', side_effect=lambda *args, **kwargs: dict(info)), \
+                         patch.dict('os.environ', {'PATH': str(root / 'empty')}):
                         download_with_recovery(url, options, lambda *args, **kwargs: None)
                     files = list(output.glob('*.mp4'))
                     self.assertEqual(len(files), 1, name)
@@ -246,15 +248,15 @@ class ProfileTests(unittest.TestCase):
                 written.append((path, self.options.get('download_ranges')))
                 return info
         with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
+            root = Path(directory).resolve()
             entry = {'id': 'SyQi3gH-Ol4', 'title': 'Gece', 'channel': 'Tekniva Sessions', 'artist': 'Tekniva'}
             job = {'action': 'download', 'url': 'https://youtu.be/SyQi3gH-Ol4', 'all_tabs': False, 'selected_entries': [entry],
                    'channel_title': 'Kuyruk', 'format': 'MP3', 'quality': '320 kbps', 'output': str(root),
                    'organize': 'type', 'type_folder': 'Müzik', 'name_pattern': 'artist_title',
                    'events': str(root / 'events.jsonl'), 'log': str(root / 'log.txt')}
-            self.assertEqual(output_folder(job, entry), root.resolve() / 'Müzik')
+            self.assertEqual(output_folder(job, entry), root / 'Müzik')
             self.assertEqual(output_folder({**job, 'format': 'MP4', 'type_folder': None, 'artist_subfolders': True}, entry),
-                             root.resolve() / 'Video' / 'Tekniva')
+                             root / 'Video' / 'Tekniva')
             path = root / 'job.json'
             path.write_text(json.dumps(job), encoding='utf-8')
             with patch('kanal_indirici.create_downloader', Downloader):
